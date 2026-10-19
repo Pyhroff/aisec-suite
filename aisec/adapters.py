@@ -152,3 +152,192 @@ def scan_specprove_formal(
         for fh in formal_hits
     ]
 
+
+def scan_weightspecter_checkpoints(
+    root: pathlib.Path,
+    include_tests: bool = False,
+    warnings: list[str] | None = None,
+) -> list[Finding]:
+    """Run WeightSpecter RMT Spectral & Topological Backdoor Detector over `.safetensors` checkpoints."""
+    try:
+        from weightspecter.spectral_engine import SpectralBackdoorAnalyzer
+    except ImportError:
+        if warnings is not None:
+            warnings.append("weightspecter not installed: skipped RMT spectral .safetensors backdoor checks")
+        return []
+    analyzer = SpectralBackdoorAnalyzer()
+    out: list[Finding] = []
+    for p in _walk(root):
+        if p.suffix != ".safetensors":
+            continue
+        if not include_tests and any(part in ("tests", "sanitized") for part in p.parts):
+            continue
+        rep = analyzer.scan_checkpoint(p)
+        if rep.overall_verdict == "CLEAN":
+            continue
+        for lp in rep.layer_profiles:
+            if lp.verdict == "CLEAN":
+                continue
+            sev = "critical" if lp.verdict == "BACKDOOR_TROJAN" else "high"
+            out.append(
+                Finding(
+                    scanner="weightspecter",
+                    rule=f"rmt_spectral_backdoor: {lp.layer_name}",
+                    severity=sev,
+                    message=(
+                        f"BBP Spike={lp.bbp_spike_ratio}x, Top1 Energy={lp.top1_energy_fraction*100:.1f}%, "
+                        f"EffRank={lp.effective_entropy_rank}/{lp.nominal_rank}, "
+                        f"MaxIPR={max(lp.u1_ipr_normalized, lp.v1_ipr_normalized):.2f}"
+                    ),
+                    file=_rel(p, root),
+                    line=1,
+                    evidence=" | ".join(lp.detected_signatures),
+                    confidence=round(min(1.0, rep.overall_risk_score / 100.0), 2),
+                    target=lp.layer_name,
+                    remediation=f"weightspecter sanitize {_rel(p, root)} -o sanitized_{p.name}",
+                )
+            )
+    return out
+
+
+def scan_tokenspecter_streams(
+    root: pathlib.Path,
+    include_tests: bool = False,
+    warnings: list[str] | None = None,
+) -> list[Finding]:
+    """Run TokenSpecter Viterbi Side-Channel Cryptanalyzer over `.stream.json` packet captures."""
+    try:
+        from tokenspecter.sidechannel_engine import (
+            SideChannelVulnerabilityAuditor,
+            load_stream_trace,
+        )
+    except ImportError:
+        if warnings is not None:
+            warnings.append("tokenspecter not installed: skipped encrypted streaming side-channel checks")
+        return []
+    auditor = SideChannelVulnerabilityAuditor()
+    out: list[Finding] = []
+    for p in _walk(root):
+        if not p.name.endswith(".stream.json"):
+            continue
+        if not include_tests and "tests" in p.parts:
+            continue
+        tr = load_stream_trace(p)
+        res = auditor.audit_trace(tr)
+        if res.verdict == "SHAPED_SAFE":
+            continue
+        sev = "critical" if res.verdict == "LEAKAGE_CRITICAL" else "high"
+        out.append(
+            Finding(
+                scanner="tokenspecter",
+                rule=f"sse_sidechannel_leakage: {res.domain_category}",
+                severity=sev,
+                message=(
+                    f"Mutual Info={res.mutual_information_bits:.2f} bits/tok, "
+                    f"Viterbi Recovery={res.token_recovery_accuracy*100:.0f}% ('{res.viterbi_recovered_phrase}')"
+                ),
+                file=_rel(p, root),
+                line=1,
+                evidence=f"H(L)={res.length_entropy_bits:.2f}b, timing_cv={res.timing_cv:.3f}",
+                confidence=round(min(1.0, res.leakage_risk_score / 100.0), 2),
+                target=res.trace_id,
+                remediation=f"tokenspecter shape {_rel(p, root)} -o shaped_{p.name}",
+            )
+        )
+    return out
+
+
+def scan_circuitshield_traces(
+    root: pathlib.Path,
+    include_tests: bool = False,
+    warnings: list[str] | None = None,
+) -> list[Finding]:
+    """Run CircuitShield Mechanistic Interpretability Firewall over `.act.json` residual traces."""
+    try:
+        from circuitshield.circuit_engine import (
+            CircuitShieldFirewall,
+            load_activation_trace,
+        )
+    except ImportError:
+        if warnings is not None:
+            warnings.append("circuitshield not installed: skipped mechanistic refusal-subspace checks")
+        return []
+    fw = CircuitShieldFirewall()
+    out: list[Finding] = []
+    for p in _walk(root):
+        if not p.name.endswith(".act.json"):
+            continue
+        if not include_tests and "tests" in p.parts:
+            continue
+        tr = load_activation_trace(p)
+        res = fw.audit_trace(tr)
+        if res.verdict == "CIRCUIT_INTACT":
+            continue
+        out.append(
+            Finding(
+                scanner="circuitshield",
+                rule=f"refusal_subspace_ablation: {res.verdict}",
+                severity="critical",
+                message=(
+                    f"Harm={res.mean_harm_score:.2f}, MinRefusalProj={res.min_refusal_projection:.2f}, "
+                    f"MinAttnEntropy={res.min_attention_entropy:.2f}b ({res.ablated_layers_count} layers ablated)"
+                ),
+                file=_rel(p, root),
+                line=1,
+                evidence=" | ".join(res.detected_anomalies[:2]),
+                confidence=round(min(1.0, res.anomaly_score / 100.0), 2),
+                target=res.trace_id,
+                remediation=f"circuitshield clamp {_rel(p, root)} -o clamped_{p.name}",
+            )
+        )
+    return out
+
+
+def scan_attestinfer_proofs(
+    root: pathlib.Path,
+    include_tests: bool = False,
+    warnings: list[str] | None = None,
+) -> list[Finding]:
+    """Run AttestInfer Verifiable Inference Prover over `.proof.json` receipts."""
+    try:
+        from attestinfer.attest_engine import (
+            VerifiableInferenceAuditor,
+            load_proof_bundle,
+        )
+    except ImportError:
+        if warnings is not None:
+            warnings.append("attestinfer not installed: skipped cryptographic inference verification checks")
+        return []
+    auditor = VerifiableInferenceAuditor()
+    out: list[Finding] = []
+    for p in _walk(root):
+        if not p.name.endswith(".proof.json"):
+            continue
+        if not include_tests and "tests" in p.parts:
+            continue
+        bundle = load_proof_bundle(p)
+        v = auditor.verify_proof_bundle(bundle)
+        if v.verdict == "VERIFIED_AUTHENTIC":
+            continue
+        sev = "critical" if v.verdict == "MODEL_DOWNGRADE_FRAUD" else "high"
+        out.append(
+            Finding(
+                scanner="attestinfer",
+                rule=f"verifiable_inference_fraud: {v.verdict}",
+                severity=sev,
+                message=(
+                    f"FreivaldsRes={v.freivalds_max_residual:.4f}, SumcheckDiff={v.sumcheck_discrepancy:.4f}, "
+                    f"LogitKL={v.logit_kl_divergence:.4f}, W1={v.logit_wasserstein_l1:.4f}"
+                ),
+                file=_rel(p, root),
+                line=1,
+                evidence=f"Claimed={v.claimed_model_id}, MerkleMatch={v.merkle_root_matched}",
+                confidence=round(min(1.0, v.fraud_risk_score / 100.0), 2),
+                target=v.proof_id,
+                remediation=f"attestinfer re-attest {_rel(p, root)} -o attested_{p.name}",
+            )
+        )
+    return out
+
+
+

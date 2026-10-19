@@ -222,3 +222,77 @@ def test_formal_specprove_scanner_integration(fake_scanners, monkeypatch, tmp_pa
     rule_ids = {r["id"] for r in sarif_doc["runs"][0]["tool"]["driver"]["rules"]}
     assert any(rid.startswith("specprove/") for rid in rule_ids)
 
+
+def test_weightspecter_rmt_scanner_integration(fake_scanners, monkeypatch, tmp_path):
+    @dataclass
+    class FakeLayerProfile:
+        layer_name: str = "model.layers.0.self_attn.v_proj"
+        verdict: str = "BACKDOOR_TROJAN"
+        bbp_spike_ratio: float = 607.77
+        top1_energy_fraction: float = 0.96
+        effective_entropy_rank: float = 1.24
+        nominal_rank: int = 16
+        u1_ipr_normalized: float = 88.5
+        v1_ipr_normalized: float = 42.1
+        detected_signatures: list = None
+
+        def __post_init__(self):
+            if self.detected_signatures is None:
+                self.detected_signatures = ["RMT-BBP-SPIKE: 607.77x"]
+
+    @dataclass
+    class FakeCheckpointReport:
+        overall_verdict: str = "TROJAN_DETECTED"
+        overall_risk_score: float = 95.0
+        layer_profiles: list = None
+
+        def __post_init__(self):
+            if self.layer_profiles is None:
+                self.layer_profiles = [FakeLayerProfile()]
+
+    class FakeAnalyzer:
+        def scan_checkpoint(self, path):
+            return FakeCheckpointReport()
+
+    monkeypatch.setitem(sys.modules, "weightspecter", _mod("weightspecter"))
+    monkeypatch.setitem(
+        sys.modules,
+        "weightspecter.spectral_engine",
+        _mod("weightspecter.spectral_engine", SpectralBackdoorAnalyzer=FakeAnalyzer),
+    )
+
+    root, _ = _repo(tmp_path)
+    (root / "poisoned_adapter.safetensors").write_bytes(b"fake_safetensors")
+    out = root / "weights.json"
+    r = runner.invoke(app, ["scan", str(root), "--weights", "--json", str(out)])
+    assert r.exit_code == 0, r.output
+    data = json.loads(out.read_text())
+    assert any(f["scanner"] == "weightspecter" for f in data)
+
+
+def test_command_center_remediate_and_dashboard(fake_scanners, tmp_path):
+    from tokenspecter.sidechannel_engine import generate_stream_corpus
+    from circuitshield.circuit_engine import generate_circuit_corpus
+    from attestinfer.attest_engine import generate_proof_corpus
+
+    target = tmp_path / "cyber_range"
+    target.mkdir()
+    generate_stream_corpus(target / "streams")
+    generate_circuit_corpus(target / "circuits")
+    generate_proof_corpus(target / "proofs")
+
+    dash_html = tmp_path / "pre_dash.html"
+    r_dash = runner.invoke(app, ["dashboard", str(target), "--html", str(dash_html)])
+    assert r_dash.exit_code == 0, r_dash.output
+    assert dash_html.exists()
+    assert "Unified 12-Module AI Security Command Center" in dash_html.read_text(encoding="utf-8")
+
+    rem_html = tmp_path / "post_rem.html"
+    r_rem = runner.invoke(app, ["remediate", str(target), "--html", str(rem_html)])
+    assert r_rem.exit_code == 0, r_rem.output
+    assert "remediated 8 artifact(s)" in r_rem.output
+    assert rem_html.exists()
+
+
+
+
