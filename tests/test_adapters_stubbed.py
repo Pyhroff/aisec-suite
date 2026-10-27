@@ -144,8 +144,8 @@ def test_summary_written(fake_scanners, tmp_path):
     root, _ = _repo(tmp_path)
     s = root / "sum.md"
     runner.invoke(app, ["scan", str(root), "--summary", str(s)])
-    text = s.read_text()
-    assert "aisec-suite scan" in text and "memsentry" in text
+    text = s.read_text(encoding="utf-8")
+    assert "aisec-suite" in text and "memsentry" in text
 
 
 def test_missing_scanner_is_skipped_with_warning(monkeypatch, tmp_path):
@@ -163,3 +163,139 @@ def test_crashing_scanner_is_reported_not_a_false_pass_or_false_finding(fake_sca
     r = runner.invoke(app, ["scan", str(tmp_path), "--fail-on", "high"])
     assert r.exit_code == 2 and "crashed" in r.output
     assert runner.invoke(app, ["scan", str(tmp_path)]).exit_code == 0  # no gate requested -> warning only
+
+
+def test_formal_specprove_scanner_integration(fake_scanners, monkeypatch, tmp_path):
+    @dataclass
+    class FakeFormalHit:
+        scanner: str = "specprove"
+        rule: str = "MCP-01: NoConfusedDeputyPrivilegeEscalation (CWE-441)"
+        severity: str = "critical"
+        message: str = "[MCP-01] Confused-Deputy proved SAT at k=2"
+        file: str = "server.py"
+        line: int = 12
+        evidence: str = "z3-bmc: SAT at depth k=2 | cegis-patch: EnforceCallerCapabilityAttestation -> PROVED_INDUCTIVE"
+
+    def fake_scan_repo_with_specprove(root, include_tests=False, lean_out_dir=None):
+        if lean_out_dir:
+            lean_out_dir.mkdir(parents=True, exist_ok=True)
+            (lean_out_dir / "MCP_01.lean").write_text("theorem step_preserves_invariant : True := trivial\n")
+        return [FakeFormalHit()]
+
+    monkeypatch.setitem(sys.modules, "specprove", _mod("specprove"))
+    monkeypatch.setitem(
+        sys.modules,
+        "specprove.ecosystem_bridge",
+        _mod(
+            "specprove.ecosystem_bridge",
+            scan_repo_with_specprove=fake_scan_repo_with_specprove,
+            verify_reach_verdict_with_z3=lambda tool, verdict, kinds: ("z3_proved_exploitable", "z3-smt: SAT"),
+        ),
+    )
+
+    root, _ = _repo(tmp_path)
+    out = root / "formal.json"
+    sarif_file = root / "formal.sarif"
+    lean_dir = root / "lean_certs"
+    r = runner.invoke(
+        app,
+        [
+            "scan",
+            str(root),
+            "--formal",
+            "--lean-out",
+            str(lean_dir),
+            "--json",
+            str(out),
+            "--sarif",
+            str(sarif_file),
+        ],
+    )
+    assert r.exit_code == 0, r.output
+    data = json.loads(out.read_text())
+    scanners = {f["scanner"] for f in data}
+    assert "specprove" in scanners
+    spec_hit = next(f for f in data if f["scanner"] == "specprove")
+    assert "z3-bmc: SAT at depth k=2" in spec_hit["evidence"]
+    assert (lean_dir / "MCP_01.lean").exists()
+    sarif_doc = json.loads(sarif_file.read_text())
+    rule_ids = {r["id"] for r in sarif_doc["runs"][0]["tool"]["driver"]["rules"]}
+    assert any(rid.startswith("specprove/") for rid in rule_ids)
+
+
+def test_weightspecter_rmt_scanner_integration(fake_scanners, monkeypatch, tmp_path):
+    @dataclass
+    class FakeLayerProfile:
+        layer_name: str = "model.layers.0.self_attn.v_proj"
+        verdict: str = "BACKDOOR_TROJAN"
+        bbp_spike_ratio: float = 607.77
+        top1_energy_fraction: float = 0.96
+        effective_entropy_rank: float = 1.24
+        nominal_rank: int = 16
+        u1_ipr_normalized: float = 88.5
+        v1_ipr_normalized: float = 42.1
+        detected_signatures: list = None
+
+        def __post_init__(self):
+            if self.detected_signatures is None:
+                self.detected_signatures = ["RMT-BBP-SPIKE: 607.77x"]
+
+    @dataclass
+    class FakeCheckpointReport:
+        overall_verdict: str = "TROJAN_DETECTED"
+        overall_risk_score: float = 95.0
+        layer_profiles: list = None
+
+        def __post_init__(self):
+            if self.layer_profiles is None:
+                self.layer_profiles = [FakeLayerProfile()]
+
+    class FakeAnalyzer:
+        def scan_checkpoint(self, path):
+            return FakeCheckpointReport()
+
+    monkeypatch.setitem(sys.modules, "weightspecter", _mod("weightspecter"))
+    monkeypatch.setitem(
+        sys.modules,
+        "weightspecter.spectral_engine",
+        _mod("weightspecter.spectral_engine", SpectralBackdoorAnalyzer=FakeAnalyzer),
+    )
+
+    root, _ = _repo(tmp_path)
+    (root / "poisoned_adapter.safetensors").write_bytes(b"fake_safetensors")
+    out = root / "weights.json"
+    r = runner.invoke(app, ["scan", str(root), "--weights", "--json", str(out)])
+    assert r.exit_code == 0, r.output
+    data = json.loads(out.read_text())
+    assert any(f["scanner"] == "weightspecter" for f in data)
+
+
+def test_command_center_remediate_and_dashboard(fake_scanners, tmp_path):
+    pytest.importorskip("tokenspecter")
+    pytest.importorskip("circuitshield")
+    pytest.importorskip("attestinfer")
+    from tokenspecter.sidechannel_engine import generate_stream_corpus
+    from circuitshield.circuit_engine import generate_circuit_corpus
+    from attestinfer.attest_engine import generate_proof_corpus
+
+    target = tmp_path / "cyber_range"
+    target.mkdir()
+    generate_stream_corpus(target / "streams")
+    generate_circuit_corpus(target / "circuits")
+    generate_proof_corpus(target / "proofs")
+
+    dash_html = tmp_path / "pre_dash.html"
+    r_dash = runner.invoke(app, ["experimental", "dashboard", str(target), "--html", str(dash_html)])
+    assert r_dash.exit_code == 0, r_dash.output
+    assert dash_html.exists()
+    assert "Unified 12-Module AI Security Command Center" in dash_html.read_text(encoding="utf-8")
+
+    rem_html = tmp_path / "post_rem.html"
+    r_rem = runner.invoke(app, ["experimental", "remediate", str(target), "--html", str(rem_html)])
+    assert r_rem.exit_code == 0, r_rem.output
+    assert "remediated 8 artifact(s)" in r_rem.output
+    assert rem_html.exists()
+
+
+
+

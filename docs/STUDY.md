@@ -57,3 +57,11 @@ python -m benchmarks.eval_reach --study <study> --corpus <study>/corpus --json o
 python -m benchmarks.poison.calibrate --study <study>
 python -m benchmarks.poison.run --study <study> --json out.json
 ```
+
+---
+
+## 5. Research-preview modules (not evaluated to this standard)
+
+The private modules (`weightspecter`, `attestinfer`, `circuitshield`, `tokenspecter`, `specprove-sec`) have so far been tested only on fixtures I generated myself, with the attack and the detector written by the same person. Perfect scores on that kind of corpus measure whether the code recognises its own fixtures, which is the circularity section 3 was designed to avoid. They are therefore **not reported as detection results here**.
+
+Before any of them gets a number in this document it needs what section 3 has: attacks written independently of the detector, a held-out split, real negatives, and stated intervals and limits.
