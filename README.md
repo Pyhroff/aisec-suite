@@ -8,6 +8,8 @@
 
 **A CI security gate for the inputs an AI agent trusts but code scanners ignore: MCP tool metadata, agent memory files and RAG documents.**
 
+![aisec scan demo](docs/assets/aisec-demo.svg)
+
 ## Headline result
 
 I scanned **135 public MCP server repositories** (pinned commits, findings hand-labelled) and built a tool-poisoning detector that I evaluated on attacks it was not developed against:
@@ -65,6 +67,19 @@ aisec modules                                   # list scanners and whether each
 
 Exit codes with `--fail-on`: `0` nothing at or above the threshold, `1` findings at or above it, `2` a scanner crashed (reported as a warning, never mistaken for a finding).
 
+## Runtime guard for MCP servers
+
+Scanners catch careless attacks; the runtime guard holds the dangerous step whatever the wording. Put it in front of any
+MCP server: once the agent has read a tool result, calls that send data to a destination the user never named, or that
+delete or change things the user never asked to change, are not forwarded and the agent is told why.
+
+```bash
+aisec guard-mcp --request "Summarise my unread email" -- npx my-mcp-server
+```
+
+Runnable demo with the official MCP client: [`examples/guarded-mcp`](examples/guarded-mcp). Measured on AgentDojo in
+`docs/STUDY.md` section 3f.
+
 ## Reusable GitHub Action
 
 Use the bundled composite action to standardize the scanner in another workflow. The example pins the action itself to an immutable commit; update that SHA only when intentionally upgrading the action:
@@ -118,6 +133,14 @@ Latest release: **0.6.0** (PyPI: 0.2.0, 0.3.0, 0.4.0, 0.5.0, 0.6.0; earlier 2.x 
         policy / baseline lifecycle (new · existing · resolved)
                         │
         terminal · JSON · SARIF 2.1.0 · Markdown job summary · exit code
+```
+
+```mermaid
+flowchart LR
+  A["AI agent input<br/>MCP metadata · RAG docs · memory files"] --> B["AST & heuristic rules<br/>mcpaudit · memsentry · ragsentry"]
+  B --> C["Provenance guard"]
+  C --> D["Finding + policy/baseline"]
+  D --> E["SARIF 2.1.0 CI output<br/>exit code"]
 ```
 
 Design principles: static-first, never execute the scanned code, never follow symlinks out of the repo, fail closed on scanner crashes, and state measured limits next to every number.

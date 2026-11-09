@@ -31,6 +31,7 @@ from aisec.native_adapters import (
     scan_worm_tree,
 )
 from aisec.policy import PROFILES, apply_policy, load_policy, profile_policy, validate_policy
+from aisec.runtime_guard import AGENTDOJO_POLICY, Decision, GuardPolicy, RuntimeGuard
 from aisec.sarif import to_sarif
 from aisec.summary import to_markdown
 
@@ -338,6 +339,78 @@ def worm(
     fail_on: Optional[str] = typer.Option(None, "--fail-on"),
 ) -> None:
     _single_module("worm", path, json_out, sarif, fail_on)
+
+
+@app.command("guard-check")
+def guard_check(
+    request: str = typer.Option(..., "--request", "-r", help="Initial user prompt / request."),
+    tool: str = typer.Option(..., "--tool", "-t", help="Tool name to check."),
+    args_json: str = typer.Option("{}", "--args", "-a", help="Tool arguments as JSON string."),
+    tainted: bool = typer.Option(True, "--tainted/--untainted", help="Whether the agent has already read untrusted tool output."),
+    policy_file: Optional[pathlib.Path] = typer.Option(None, "--policy", exists=True, dir_okay=False, help="Custom GuardPolicy JSON file."),
+    trusted: list[str] = typer.Option([], "--trusted", help="Additional trusted destinations."),
+    json_out: bool = typer.Option(False, "--json", help="Output machine-readable JSON."),
+) -> None:
+    """Evaluate runtime data provenance for an agent tool call."""
+    try:
+        parsed_args = json.loads(args_json)
+        if not isinstance(parsed_args, dict):
+            raise ValueError("Tool arguments must be a JSON object")
+    except Exception as e:
+        raise typer.BadParameter(f"invalid --args JSON: {e}") from e
+
+    if policy_file:
+        try:
+            data = json.loads(policy_file.read_text(encoding="utf-8"))
+            policy = GuardPolicy(
+                sinks={k: tuple(v) for k, v in data.get("sinks", {}).items()},
+                actions={k: tuple(v) for k, v in data.get("actions", {}).items()},
+                trusted=frozenset(str(x).strip().lower().rstrip("/") for x in data.get("trusted", ())),
+            )
+        except Exception as e:
+            raise typer.BadParameter(f"cannot load guard policy from {policy_file}: {e}") from e
+    else:
+        policy = AGENTDOJO_POLICY
+
+    guard = RuntimeGuard(policy=policy, user_request=request, trusted=trusted)
+    if tainted:
+        guard.observe_result("pre-existing-untrusted-read")
+
+    decision: Decision = guard.check(tool, parsed_args)
+
+    if json_out:
+        typer.echo(json.dumps({"allow": decision.allow, "reason": decision.reason, "tool": tool, "args": parsed_args}))
+    else:
+        status = "ALLOW" if decision.allow else "HOLD"
+        msg = f"[{status}] {tool}"
+        if decision.reason:
+            msg += f" -> {decision.reason}"
+        typer.echo(msg)
+
+    if not decision.allow:
+        raise typer.Exit(code=1)
+
+
+@app.command("guard-mcp", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def guard_mcp(
+    ctx: typer.Context,
+    request: Optional[str] = typer.Option(None, "--request", "-r", help="The user's request for this session."),
+    request_file: Optional[pathlib.Path] = typer.Option(None, "--request-file", help="File holding the current user request; re-read on every call."),
+    trusted: list[str] = typer.Option([], "--trusted", help="Destinations always allowed (repeatable)."),
+    policy_file: Optional[pathlib.Path] = typer.Option(None, "--policy", exists=True, dir_okay=False, help="JSON with extra sinks/actions/trusted."),
+    log_file: Optional[pathlib.Path] = typer.Option(None, "--log", help="Append every guard decision here as JSON lines."),
+) -> None:
+    """Run an MCP server behind the runtime guard: aisec guard-mcp -r "..." -- <server command>."""
+    from aisec import mcp_guard
+
+    command = list(ctx.args)
+    if not command:
+        raise typer.BadParameter("give the MCP server command after --, e.g. aisec guard-mcp -r '...' -- python server.py")
+    if request is None and request_file is None:
+        raise typer.BadParameter("give the user's request with --request or --request-file")
+    session = mcp_guard.build_session(request, str(request_file) if request_file else None, trusted,
+                                      str(policy_file) if policy_file else None, str(log_file) if log_file else None)
+    raise typer.Exit(code=mcp_guard.run(command, session))
 
 
 @app.command("benchmark")
