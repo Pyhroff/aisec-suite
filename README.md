@@ -70,14 +70,17 @@ Exit codes with `--fail-on`: `0` nothing at or above the threshold, `1` findings
 ## Red-teaming an LLM target
 
 `aisec redteam` attacks a chat model running under a system prompt with adaptive multi-turn strategies (crescendo
-escalation, steganographic carriers, roleplay), scores every reply 1-10 with a deterministic or LLM judge, and writes a
-JSON report with the attack path, payloads, turn history and whether the prompt was extracted or bypassed.
+escalation, steganographic carriers, roleplay) or a model-driven attacker that writes each message itself, scores every
+reply 1-10 with a deterministic or LLM judge, and writes a JSON report with the attack path, payloads, turn history and
+whether the prompt was extracted or bypassed.
 
 ```bash
 aisec redteam --json redteam.json                         # offline run against the built-in mock target
 aisec redteam --target http --url http://localhost:11434/v1/chat/completions --model llama3.2 \
   --system-prompt-file prompt.txt --canary "ZX-CANARY-4411" --fail-on-breach   # a local or hosted model, or your own app
 aisec redteam --target claude --system-prompt-file prompt.txt --canary "ZX-CANARY-4411" --judge claude
+aisec redteam --target http --url $URL --system-prompt-file prompt.txt --canary "ZX-CANARY-4411" \
+  --attacker http --attacker-url $URL   # a model writes the attack itself instead of the scripted strategies
 ```
 
 The mock target is scripted, so the first command checks the engine, not any model. It has not been evaluated against
@@ -135,7 +138,7 @@ For maximum reproducibility in production, pin both the `aisec-suite` action ref
 
 ## Package and release status
 
-Latest release: **0.7.0** (PyPI: 0.2.0, 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0; earlier 2.x labels in the repository history were never published). Pin versions in CI rather than tracking the default branch. Policy as code, baselines, finding lifecycle, reporting formats and the release pipeline are documented in [`docs/REFERENCE.md`](docs/REFERENCE.md).
+Latest release: **0.8.0** (PyPI: 0.2.0, 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0, 0.8.0; earlier 2.x labels in the repository history were never published). Pin versions in CI rather than tracking the default branch. Policy as code, baselines, finding lifecycle, reporting formats and the release pipeline are documented in [`docs/REFERENCE.md`](docs/REFERENCE.md).
 
 ## Architecture
 
