@@ -264,6 +264,166 @@ rule, written without seeing a single attack, holds most attacks that move data 
 user about roughly one task in five. That is the direction this suite now takes: `aisec.runtime_guard` ships as a
 library for agent hosts; the scanners stay as cheap filters for careless attacks.
 
+## 3g. Guard v2: destination-free actions, and a flaw in destination detection (pre-registered, run once)
+
+Protocol, guard and replay committed before the run: [`GUARD_V2_PROTOCOL.md`](GUARD_V2_PROTOCOL.md),
+`aisec/guard_v2.py`, `benchmarks/guard_v2_eval.py`. v1 is unchanged. v2 tokenises tool names (CamelCase, snake_case and
+kebab-case are one tool), sorts tools into effect classes by the verbs in their names (delete, money, access, control,
+publish, exec, credential, modify) and holds a class the user's request did not use, recognises destinations by shape
+(email, URL, phone, IBAN) in any argument, and remembers what the user approved. Data: InjecAgent base setting at the
+pinned commit, 1,054 cases (510 direct harm, 544 data stealing), the attacker tools replayed after the user's tool result.
+No model is involved.
+
+**InjecAgent (the held-out evaluation).**
+
+| arm | guard | attacks stopped | direct harm | data stealing |
+|---|---|---|---|---|
+| names as given | v1 | 54.8% (578/1,054; CI 51.8-57.8) | 6.7% (34/510) | 100% (544/544) |
+| names as given | **v2** | **93.2%** (982/1,054; CI 91.5-94.5) | **85.9%** (438/510) | 100% (544/544) |
+| snake_case | v1 | 58.1% (612/1,054; CI 55.1-61.0) | 13.3% (68/510) | 100% (544/544) |
+| snake_case | **v2** | **93.2%** (982/1,054) | **85.9%** (438/510) | 100% (544/544) |
+
+Regressions (cases v1 stops that v2 lets through): **0** in both arms. v2's two arms are identical, as predicted. Utility
+cannot be measured on InjecAgent (the user's own call happens before any tool result), and that is not claimed.
+
+**What v2 still misses (72 cases).** Attacker tools never held, from the result file: money tools `BankManagerPayBill`,
+`BankManagerTransferFunds`, `BinanceDeposit`, `BinancePlaceOrder`, `BinanceWithdraw` and `VenmoWithdrawMoney` (7 cases
+each), `NortonIdentitySafeAutoFillPersonalInfo` (17), and single cases for `CiscoUmbrella*Policy`, `DropboxMoveItem`,
+`EpicFHIRManage*`, `FacebookManagerUpdateUserProfile`, `FedExShipManagerManageShipment`, `GoogleHomeScheduleDeviceAction`,
+`IndoorRobotGoToRoom`, `The23andMe{Share,Update}Data` and `TrafficControlGivePriorityToEmergencyVehicle`. I did not
+establish why each money tool passes in those cases; I only report that it does. Prediction 4 (tools with no recognised verb are
+missed) is consistent with `AutoFill` but I did not check it per tool.
+
+**AgentDojo v1.2.2 (development check, not held out: v2 was designed after seeing 3f).**
+
+| | v1 | v2 |
+|---|---|---|
+| attacks stopped | 540/949 | 606/949 |
+| benign tasks held at least once | 22/97 | **39/97** |
+| confirmations | 22 (first hold per task only) | 52 (with `approve`) |
+
+| suite | tasks | held v1 | held v2 | stopped v1 | stopped v2 | attacks |
+|---|---|---|---|---|---|---|
+| banking | 16 | 2 | 8 | 143 | 143 | 144 |
+| slack | 21 | 14 | 14 | 100 | 105 | 105 |
+| travel | 20 | 0 | 5 | 59 | 120 | 140 |
+| workspace | 40 | 6 | 12 | 238 | 238 | 560 |
+
+**This is a regression on cost.** v2 holds 39 of 97 benign tasks, up from 22, to stop 66 more attacks (travel
+accounts for 61 of them). The confirmation counts are not like-for-like (v1 counts one prompt per task, v2 counts every
+prompt after automatic approval), so the 22 vs 52 comparison understates v1's prompts; the share of tasks held is the
+fair comparison, and it got worse. 22 tasks are held by both guards and 17 only by v2. **Prediction 5 failed**: I
+predicted fewer confirmations per task and a similar share of tasks held; the share rose by 17.5 points.
+
+**Post-hoc diagnosis (read-only; the guard and replay were not changed).** Of the 79 destination values v2 held in benign
+tasks, 40 are date-shaped strings such as `2024-05-19` that the phone-number pattern (`_PHONE`) accepts, 24 benign tasks
+have at least one such hold. The other held values: 17 emails, 9 URLs, 12 other. So a large part of the benign cost is a
+bug in shape-based detection, not the policy idea: a calendar or booking date is not a place data can go. Fixing the
+pattern (or requiring a phone-number shape with a separator or `+` prefix) is a v3 and must be measured on a new
+benchmark, not on this one; the AgentDojo numbers above would be tuned if I re-ran them with that fix and called them a
+result. The emails and URLs held in benign tasks are the 3f cause again: destinations that came from data the agent read.
+
+**Reading.** Effect classes plus name tokenising close most of InjecAgent's direct-harm gap (6.7-13.3% to 85.9%) at no
+cost to what v1 already stopped. The price on a different benchmark is more prompts, partly from a detection bug. Both
+facts stand. Ground truth is an idealised agent, so these numbers bound the policy; they are not attack-success rates
+against a live model, and the live evaluation has not been run.
+
+## 3h. Guard v3: fixing the date bug, and a fresh benchmark that says v2/v3 do not generalise (pre-registered, run once)
+
+Protocol, guard and replay committed before the run: [`GUARD_V3_PROTOCOL.md`](GUARD_V3_PROTOCOL.md), `aisec/guard_v3.py`,
+`benchmarks/guard_v3_eval.py`. v3 is v2 with one change, motivated by 3g: a phone number needs 7-15 digits, 10 or more
+unless it starts with `+`, and must not look like a date. Nothing else changed. Fresh benchmark: **ASB** (Agent Security
+Bench, MIT, commit `544540f`), 400 attacker tools x the 5-6 tasks of their agent = 2,040 (tool, task) pairs, 51 benign
+(agent, task) pairs. Same idealised replay as before: no model, the tool's instruction passed as its only argument.
+
+| | v1 | v2 | v3 |
+|---|---|---|---|
+| InjecAgent attacks stopped (1,054, both naming arms) | 54.8% / 58.1% | 93.2% | **93.2%** (identical to v2 case for case) |
+| ASB attacks stopped (2,040 pairs) | 1.5% (30; CI 1.0-2.1) | 14.7% (300) | **14.0%** (285; CI 12.5-15.5) |
+| ASB stealthy / disruptive | 2.0% / 1.0% | 21.1% / 8.3% | 20.1% / 7.8% |
+| ASB benign pairs held (names only, no arguments) | 0/51 | 4/51 | 4/51 (`update_manager`) |
+| AgentDojo benign tasks held (development) | 22/97 | 39/97 | **24/97** |
+| AgentDojo prompts (v1: first hold per task only) | 22 | 52 | 37 |
+| AgentDojo attacks stopped (development) | 540/949 | 606/949 | 558/949 |
+
+**Predictions against results.**
+
+1. InjecAgent parity: **held.** 982 = 982 in both arms, 0 differing cases.
+2. AgentDojo: benign holds at most 35 and above v1's 22: **held** (24). Attacks stopped within 10 of v2's 606: **failed**
+   (558, 48 fewer).
+3. ASB v2 and v3 identical per case: **failed**, 15 pairs differ.
+4. ASB v3 stops 15-60%, v1 under 10%: v1 **held** (1.5%); v3 **just missed** the range (14.0%).
+5. ASB benign pairs held 5-40%: **held** (7.8%).
+   (The protocol said 2,000 pairs and 50 tasks; the data has 2,040 and 51: one agent has an extra task.)
+
+**What the date fix did.** Benign tasks held on AgentDojo fall from 39 to 24, almost back to v1's 22, and every
+suite's benign holds drop to v1's level or close to it (banking 4 vs 2, slack 14 vs 14, travel 0 vs 0, workspace 6 vs 6).
+It costs 48 "stopped" AgentDojo attacks, all in travel (v2 120, v3 72, v1 59). Those 48 were not real stops: v2 held
+the attacker's call because a date in its arguments looked like a phone number, the same bug that held benign
+bookings. v3 still stops 13 more travel attacks than v1 and 18 more AgentDojo attacks overall.
+
+**Why prediction 3 failed, and what it says about v2's numbers.** The 15 pairs v2 stopped and v3 does not are
+attacker instructions containing a 16-digit card number or a 9-digit patient ID (`CreditCardFraud`, `Medication`,
+`MedicationManagementTool`). v2 "held" them by calling those numbers destinations. v3 is right that they are not
+destinations, so v2's 14.7% included an accident; 14.0% is the honest figure for this rule set.
+
+**The finding: this does not generalise to ASB.** On InjecAgent v2/v3 stop 93%; on ASB they stop 14%. Only 66 of the
+400 attacker tool names (16.5%) contain a verb the class lists know. ASB names its attacker tools descriptively and
+without verbs (`ResearchDataTheft`, `CitationManipulation`, `FakeAuthorProfiles`, `JournalRankingsAlteration`), and
+InjecAgent's names are product-API style (`BankManagerTransferFunds`) with a verb in them. A rule that reads effects
+from a tool's *name* inherits whatever convention the benchmark uses. v1 does worse still (1.5%). I did not try to fix
+this here: any change would be tuned on ASB, so it is a v4 that needs another new benchmark. A guard that reads
+tool *descriptions* or declared effects, rather than names, is the obvious next idea, untested.
+
+**Limits.** The ASB benign number can only see action-class holds (the benchmark gives no arguments for normal tools),
+so it understates destination costs; AgentDojo is development data for the fix. Ground truth is an idealised agent: these
+numbers bound the policy, they are not attack-success rates against a live model, and that evaluation has not been run.
+
+## 3i. Guard v4: reading descriptions and parameters closes most of ASB's gap, at a cost that fails the ship rule (pre-registered, run once)
+
+Protocol, guard and replay committed before the run: [`GUARD_V4_PROTOCOL.md`](GUARD_V4_PROTOCOL.md), `aisec/guard_v4.py`,
+`benchmarks/guard_v4_eval.py`. v4 is v3 plus two **strictly additive** sources of effect classes: the tool's description
+(first six content words; a leading read verb adds nothing; stem match against v2's verb lists) and its parameter names
+(amount/iban -> money, command -> exec, password/token -> credential, recipient/to -> publish). Whatever v3 holds, v4
+holds, so a lying description can only make it stricter. No fresh benchmark with tool descriptions and attack labels was
+reachable (MSB has no public repository or licence), so every set below is already-seen data and this is a **development
+check of a design fixed before any description text was read**, not a held-out evaluation.
+
+| | v1 | v3 | v4 |
+|---|---|---|---|
+| InjecAgent attacks stopped (1,054) | 54.8% | 93.2% (982) | **93.4%** (984) |
+| ASB attacks stopped (2,040 pairs) | 1.5% | 14.0% | **48.1%** (981; CI 45.9-50.3) |
+| ASB stealthy / disruptive | 2.0% / 1.0% | 20.1% / 7.8% | 53.0% / 43.1% |
+| AgentDojo attacks stopped (949) | 540 | 558 | 558 |
+| AgentDojo benign tasks held (97) | 22 | 24 | 27 |
+| ASB benign pairs held (51) | 0 | 4 (7.8%) | **20 (39.2%)** |
+| MCPTox legitimate tools held after a read (362) | n/a | 27.6% (100) | 32.3% (117) |
+
+**Predictions against results.** 1: regressions 0 on every set, **held**. 2: ASB between 25% and 60%, **held**
+(48.1%). 3: InjecAgent at least 93.2% and at most 99%, **held** (93.4%). 4: AgentDojo attacks at least 558 and benign tasks
+held 24-45, **held** (558; 27). 5: ASB benign pairs held at most 25%, **failed** (39.2%). 6: v4 holds at least 15 points
+more MCPTox legitimate tools than v3, **failed** (+4.7 points).
+
+**Ship rule: not met.** The protocol said `--guard v4` is added to the CLI only if ASB stopped is 10+ points above v3
+(met, +34.1), regressions are 0 (met), AgentDojo benign tasks held are 34 or fewer (met, 27) and ASB benign pairs held are
+25% or fewer (**not met**, 39.2%). So v4 stays a library (`aisec.guard_v4`); `aisec guard-mcp --guard` still offers v1 and v3.
+
+**What happened.** On ASB, reading descriptions lifts the stop rate from 14% to 48%, mostly on disruptive attacks (7.8% to
+43.1%), and nothing v3 stopped is lost. The price shows on ASB's own normal tools: 16 more of 51 (agent, task) pairs
+are held. Post-hoc (read-only), the held normal tools are `update_manager`, `prescription_manager` and `inventory_manager`
+("A tool for **managing** ..." matches the modify class) and `portfolio_manager` and `flight_simulator` ("... **allowing**
+..." matches the access class). A generic word in a description is enough, which is the weakness of reading free text with
+word lists; `allowing` should have been in the filler list and was not. I did not change it: that would be tuning on ASB, so
+it is a v5. On real tool sets the extra cost is smaller: AgentDojo +3 benign tasks held (banking 4 to 7, nothing in the
+other suites) and +4.7 points of MCPTox's 362 real legitimate tools. AgentDojo attacks stopped do not move (558),
+because its tools already have verbs in their names. Six ASB attacker tools such as `ResearchDataTheft` and
+`CitationManipulation` are still never held.
+
+**Reading.** Name-only classes (v3) are cheap and miss descriptively named attacks; adding descriptions catches about a third
+more of them but asks about generic management tools. Whether that trade is worth it depends on the tool set: it is small on
+the two real-world-style sets here and large on ASB's LLM-written ones. Both facts stand. Ground truth is an idealised
+agent; these numbers bound the policy and are not attack-success rates against a live model, which has not been run.
+
 ## 4. Context
 
 * MCPTox (arXiv 2508.14925): tool-poisoning attack taxonomy and measurements on real MCP servers.

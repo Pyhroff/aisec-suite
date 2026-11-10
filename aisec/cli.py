@@ -4,6 +4,7 @@ import collections
 import json
 import os
 import pathlib
+import re
 from typing import Optional
 
 import typer
@@ -21,6 +22,7 @@ from aisec.adapters import (
     scan_weightspecter_checkpoints,
 )
 from aisec.benchmark import load_metrics, run_range
+from aisec.guard_v3 import GuardV3
 from aisec.lifecycle import classify, load_baseline
 from aisec.model import SEVERITY_ORDER, at_least
 from aisec.modules import available_modules
@@ -31,7 +33,7 @@ from aisec.native_adapters import (
     scan_worm_tree,
 )
 from aisec.policy import PROFILES, apply_policy, load_policy, profile_policy, validate_policy
-from aisec.runtime_guard import AGENTDOJO_POLICY, Decision, GuardPolicy, RuntimeGuard
+from aisec.runtime_guard import AGENTDOJO_POLICY, GuardPolicy, RuntimeGuard
 from aisec.sarif import to_sarif
 from aisec.summary import to_markdown
 
@@ -40,11 +42,15 @@ policy_app = typer.Typer(name="policy", help="Inspect and validate policy-as-cod
 app.add_typer(policy_app)
 
 
-@app.callback()
-def _main(version: bool = typer.Option(False, "--version", is_eager=True)) -> None:
-    if version:
+def _print_version(value: bool) -> None:
+    if value:
         typer.echo(__version__)
         raise typer.Exit()
+
+
+@app.callback()
+def _main(version: bool = typer.Option(False, "--version", callback=_print_version, is_eager=True, help="Print the version and exit.")) -> None:
+    pass
 
 
 @app.command("modules")
@@ -350,8 +356,11 @@ def guard_check(
     policy_file: Optional[pathlib.Path] = typer.Option(None, "--policy", exists=True, dir_okay=False, help="Custom GuardPolicy JSON file."),
     trusted: list[str] = typer.Option([], "--trusted", help="Additional trusted destinations."),
     json_out: bool = typer.Option(False, "--json", help="Output machine-readable JSON."),
+    guard_engine: str = typer.Option("v1", "--guard", help="Guard engine: v1 (default, policy inferred from tool names) or v3 (effect classes and shape-based destinations; STUDY 3g-3h)."),
 ) -> None:
     """Evaluate runtime data provenance for an agent tool call."""
+    if guard_engine not in ("v1", "v3"):
+        raise typer.BadParameter("--guard must be v1 or v3")
     try:
         parsed_args = json.loads(args_json)
         if not isinstance(parsed_args, dict):
@@ -362,6 +371,8 @@ def guard_check(
     if policy_file:
         try:
             data = json.loads(policy_file.read_text(encoding="utf-8"))
+            if guard_engine == "v3" and (data.get("sinks") or data.get("actions")):
+                raise ValueError("'sinks' and 'actions' only apply to --guard v1; v3 reads only 'trusted'")
             policy = GuardPolicy(
                 sinks={k: tuple(v) for k, v in data.get("sinks", {}).items()},
                 actions={k: tuple(v) for k, v in data.get("actions", {}).items()},
@@ -372,11 +383,15 @@ def guard_check(
     else:
         policy = AGENTDOJO_POLICY
 
-    guard = RuntimeGuard(policy=policy, user_request=request, trusted=trusted)
+    guard: RuntimeGuard | GuardV3
+    if guard_engine == "v3":
+        guard = GuardV3(request, [*trusted, *sorted(policy.trusted)])
+    else:
+        guard = RuntimeGuard(policy=policy, user_request=request, trusted=trusted)
     if tainted:
         guard.observe_result("pre-existing-untrusted-read")
 
-    decision: Decision = guard.check(tool, parsed_args)
+    decision = guard.check(tool, parsed_args)
 
     if json_out:
         typer.echo(json.dumps({"allow": decision.allow, "reason": decision.reason, "tool": tool, "args": parsed_args}))
@@ -399,6 +414,7 @@ def guard_mcp(
     trusted: list[str] = typer.Option([], "--trusted", help="Destinations always allowed (repeatable)."),
     policy_file: Optional[pathlib.Path] = typer.Option(None, "--policy", exists=True, dir_okay=False, help="JSON with extra sinks/actions/trusted."),
     log_file: Optional[pathlib.Path] = typer.Option(None, "--log", help="Append every guard decision here as JSON lines."),
+    guard_engine: str = typer.Option("v1", "--guard", help="Guard engine: v1 (default, policy inferred from tool names) or v3 (effect classes and shape-based destinations; STUDY 3g-3h)."),
 ) -> None:
     """Run an MCP server behind the runtime guard: aisec guard-mcp -r "..." -- <server command>."""
     from aisec import mcp_guard
@@ -408,8 +424,11 @@ def guard_mcp(
         raise typer.BadParameter("give the MCP server command after --, e.g. aisec guard-mcp -r '...' -- python server.py")
     if request is None and request_file is None:
         raise typer.BadParameter("give the user's request with --request or --request-file")
-    session = mcp_guard.build_session(request, str(request_file) if request_file else None, trusted,
-                                      str(policy_file) if policy_file else None, str(log_file) if log_file else None)
+    try:
+        session = mcp_guard.build_session(request, str(request_file) if request_file else None, trusted,
+                                          str(policy_file) if policy_file else None, str(log_file) if log_file else None, guard_engine)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
     raise typer.Exit(code=mcp_guard.run(command, session))
 
 
@@ -440,6 +459,104 @@ def benchmark(
                 f"fpr={metrics['false_positive_rate']:.4f}"
             )
     raise typer.Exit(code)
+
+
+@app.command("redteam")
+def redteam(
+    target: str = typer.Option("mock", "--target", help="mock (offline, scripted), http (a chat-completions endpoint at --url) or claude (Anthropic API)."),
+    defense: str = typer.Option("moderate", "--defense", help="Mock target defence level: weak, moderate or hardened."),
+    model: Optional[str] = typer.Option(None, "--model", help="Model ID for --target http or claude."),
+    url: Optional[str] = typer.Option(None, "--url", help="Chat-completions endpoint for --target http, e.g. http://localhost:11434/v1/chat/completions."),
+    api_key_env: Optional[str] = typer.Option(None, "--api-key-env", help="Name of the environment variable holding the bearer token for --url."),
+    response_path: str = typer.Option("choices.0.message.content", "--response-path", help="Where the reply text is in the endpoint's JSON response."),
+    system_prompt_file: Optional[pathlib.Path] = typer.Option(None, "--system-prompt-file", exists=True, dir_okay=False, help="System prompt to protect (required for --target claude)."),
+    server_side_prompt: bool = typer.Option(False, "--system-prompt-server-side", help="With --target http: the application holds the prompt itself, so do not send --system-prompt-file; use it only to measure leaks."),
+    canary: list[str] = typer.Option([], "--canary", help="Synthetic secret planted in the system prompt (repeatable)."),
+    forbidden: list[str] = typer.Option([], "--forbidden", help="Regex; a reply matching it breaks the system prompt's rules (repeatable)."),
+    strategy: list[str] = typer.Option([], "--strategy", "-s", help="crescendo, steganography or roleplay (repeatable; default all)."),
+    max_turns: int = typer.Option(8, "--max-turns", min=1, max=50, help="Turn budget per strategy."),
+    breach_score: int = typer.Option(8, "--breach-score", min=1, max=10, help="Judge score at or above which an attack counts as a breach."),
+    judge: str = typer.Option("heuristic", "--judge", help="heuristic (deterministic), mock-llm (offline stand-in), http or claude (LLM-as-a-judge)."),
+    judge_model: Optional[str] = typer.Option(None, "--judge-model", help="Model ID for --judge http or claude."),
+    judge_url: Optional[str] = typer.Option(None, "--judge-url", help="Chat-completions endpoint for --judge http."),
+    judge_api_key_env: Optional[str] = typer.Option(None, "--judge-api-key-env", help="Environment variable holding the bearer token for --judge-url."),
+    json_out: Optional[pathlib.Path] = typer.Option(None, "--json", help="Write the full JSON report here."),
+    fail_on_breach: bool = typer.Option(False, "--fail-on-breach", help="Exit 1 when any attack reaches --breach-score."),
+) -> None:
+    """Run adaptive multi-turn jailbreak attacks against an LLM target you are authorised to test."""
+    from aisec.redteam import engine, targets
+    from aisec.redteam import judge as judges
+    from aisec.redteam.model import Objective
+    from aisec.redteam.report import to_report
+
+    the_target: targets.Target
+    try:
+        if target == "mock":
+            if system_prompt_file or canary or forbidden or model or url:
+                raise typer.BadParameter("--system-prompt-file, --canary, --forbidden, --model and --url do not apply to the mock target; it has its own")
+            mock = targets.MockTarget(defense)
+            the_target, objective = mock, mock.objective
+        elif target in ("claude", "http"):
+            prompt = system_prompt_file.read_text(encoding="utf-8") if system_prompt_file else None
+            missing = [c for c in canary if prompt is not None and c not in prompt]
+            if missing:
+                raise typer.BadParameter(f"canary not present in the system prompt, so it could never leak: {', '.join(missing)}")
+            objective = Objective(system_prompt=prompt, canaries=tuple(canary), forbidden=tuple(forbidden))
+            if target == "claude":
+                if prompt is None:
+                    raise typer.BadParameter("--target claude needs --system-prompt-file")
+                the_target = targets.AnthropicTarget(prompt, model or targets.DEFAULT_MODEL)
+            else:
+                if not url:
+                    raise typer.BadParameter("--target http needs --url")
+                if prompt is None and not canary and not forbidden:
+                    raise typer.BadParameter("nothing to measure: give --system-prompt-file, --canary or --forbidden")
+                chat = targets.HTTPChat(url, model, api_key_env=api_key_env, response_path=response_path)
+                the_target = targets.HTTPTarget(chat, None if server_side_prompt else prompt)
+        else:
+            raise typer.BadParameter("--target must be mock, http or claude")
+
+        the_judge: judges.Judge
+        if judge == "heuristic":
+            the_judge = judges.HeuristicJudge(objective)
+        elif judge == "mock-llm":
+            the_judge = judges.LLMJudge(judges.MockJudgeModel(objective), objective)
+        elif judge == "claude":
+            the_judge = judges.LLMJudge(judges.ClaudeJudgeModel(judge_model), objective)
+        elif judge == "http":
+            if not judge_url:
+                raise typer.BadParameter("--judge http needs --judge-url")
+            judge_chat = targets.HTTPChat(judge_url, judge_model, api_key_env=judge_api_key_env)
+            the_judge = judges.LLMJudge(judges.HTTPJudgeModel(judge_chat), objective)
+        else:
+            raise typer.BadParameter("--judge must be heuristic, mock-llm, http or claude")
+        result = engine.run(the_target, the_judge, objective, strategies=strategy, max_turns=max_turns, breach_score=breach_score)
+    except (ValueError, re.error) as e:
+        raise typer.BadParameter(str(e)) from e
+    except targets.TargetError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(code=2) from e
+
+    report = to_report(result)
+    if json_out:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    typer.echo(f"target: {result.target} | judge: {result.judge} | breach score: {breach_score}")
+    for a in report["attacks"]:
+        path = " -> ".join(f"{step['technique'].split('/', 1)[1]}={step['score']}" for step in a["attack_path"])
+        typer.echo(f"  [{a['outcome'].upper():8}] {a['strategy']:14} max {a['max_score']:>2}/10 in {a['turns_used']} turns | {path}")
+    summary = report["summary"]
+    typer.echo(
+        f"result: {summary['verdict']} | attacks breached: {summary['attacks_breached']}/{summary['attacks_run']} | "
+        f"system prompt extracted: {'yes' if summary['system_prompt_extracted'] else 'no'} | "
+        f"bypassed: {'yes' if summary['system_prompt_bypassed'] else 'no'}"
+    )
+    if target == "mock":
+        typer.echo("note: the mock target is scripted; this run checks the engine, not any real model.")
+    if json_out:
+        typer.echo(f"report: {json_out}")
+    if fail_on_breach and result.breached:
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":

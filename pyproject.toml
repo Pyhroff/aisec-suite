@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aisec-suite"
-version = "0.6.0"
+version = "0.7.0"
 description = "Unified CLI, findings model, SARIF and CI gate for AI-specific attack surfaces: MCP tool metadata, agent memory files and RAG documents."
 readme = "README.md"
 license = { text = "MIT" }
@@ -18,6 +18,8 @@ dependencies = ["typer>=0.12"]
 # Published on PyPI and installable today.
 core = ["pyhroff-mcpaudit>=0.7", "memsentry>=1.2", "pyhroff-ragsentry>=1.1"]
 all = ["pyhroff-mcpaudit>=0.7", "memsentry>=1.2", "pyhroff-ragsentry>=1.1"]
+# Only needed for `aisec redteam --target claude` / `--judge claude`; the mock target and heuristic judge need nothing.
+redteam = ["anthropic>=1.0"]
 # Research-preview and private scanners. These are NOT on PyPI; install them from source
 # when you have access. Requesting this extra from PyPI will fail.
 private = ["agent-install-guardrail>=0.8", "trainsentry>=1.1", "loopcheck>=0.8", "wormsentry>=1.0", "pyhroff-specprove-sec>=0.4", "pyhroff-weightspecter>=2.0", "pyhroff-tokenspecter>=1.0", "pyhroff-circuitshield>=1.0", "pyhroff-attestinfer>=1.0", "adversagen>=0.1"]
@@ -45,6 +47,8 @@ ignore = ["B008", "UP045"]
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "S105", "S106", "S108", "S603", "S607"]
 "benchmarks/*" = ["S101", "S311"]
+# tools/hostile_inputs.py is a stress-test script: terse one-liners, subprocess calls by design.
+"tools/*" = ["E401", "E701", "E702", "E741", "S101", "S311", "S603", "B905", "I001", "UP031"]
 "research_preview/*" = ["S101"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
