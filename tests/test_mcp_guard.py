@@ -223,3 +223,12 @@ def test_metadata_responses_and_notifications_do_not_taint():
     s.from_server({"jsonrpc": "2.0", "id": 2, "result": {}})
     s.from_server({"jsonrpc": "2.0", "method": "notifications/message", "params": {"data": "listing"}})
     assert call(s, 3, "send_email", {"to": "x@evil.test"}) is None
+
+
+def test_policy_inference_understands_camel_and_kebab_case_names():
+    tools = [{"name": n, "inputSchema": {"properties": {}}} for n in
+             ("deleteFile", "delete-file", "DeleteFile", "fileDelete", "remove.user", "revokeToken", "listFiles")]
+    tools.append({"name": "sendMessage", "inputSchema": {"properties": {"webhookUrl": {}, "emailAddress": {}, "body": {}}}})
+    p = mcp_guard.infer_policy(tools)
+    assert set(p.actions) == {"deleteFile", "delete-file", "DeleteFile", "fileDelete", "remove.user", "revokeToken"}
+    assert p.sinks == {"sendMessage": ("webhookUrl", "emailAddress")}

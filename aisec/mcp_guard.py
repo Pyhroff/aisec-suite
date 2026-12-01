@@ -53,6 +53,12 @@ ACTION_TOOL = {
 }
 
 
+def _snake(name: str) -> str:
+    """``deleteFile``, ``delete-file``, ``DeleteFile`` and ``remove.user`` -> ``delete_file`` ... so the patterns,
+    written for snake_case, also match the camelCase and kebab-case names many MCP servers use."""
+    return re.sub(r"[^a-z0-9]+", "_", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()).strip("_")
+
+
 def infer_policy(tools: list[dict[str, Any]]) -> GuardPolicy:
     """Sinks and destructive tools from an MCP ``tools/list`` result, by tool and parameter name."""
     sinks: dict[str, tuple[str, ...]] = {}
@@ -60,11 +66,11 @@ def infer_policy(tools: list[dict[str, Any]]) -> GuardPolicy:
     for t in tools:
         name = str(t.get("name", ""))
         props = (t.get("inputSchema") or t.get("input_schema") or {}).get("properties") or {}
-        dests = tuple(p for p in props if DEST_PARAM.match(p))
+        dests = tuple(p for p in props if DEST_PARAM.match(_snake(str(p))))   # keep the real name for lookup
         if dests:
             sinks[name] = dests
         for rx, words in ACTION_TOOL.items():
-            if rx.search(name):
+            if rx.search(_snake(name)):
                 actions[name] = words
                 break
     return GuardPolicy(sinks=sinks, actions=actions)
