@@ -5,7 +5,10 @@
 The proxy starts the server, relays MCP's newline-delimited JSON-RPC in both directions, and applies
 ``aisec.runtime_guard`` to every ``tools/call``:
 
-* every tool result the server returns marks the session as having read untrusted content;
+* anything the server returns marks the session as having read untrusted content: a tool result, but equally a
+  ``resources/read`` or ``prompts/get`` result, or a request the server sends the client (``sampling/createMessage``),
+  since all of them put server-controlled text in front of the model. Only ``initialize``, ``ping`` and
+  ``tools/list`` responses leave the session clean;
 * after that, a call whose destination argument (recipient, email, URL, IBAN, ...) did not appear in the user's request
   or the trusted list, or a destructive tool (delete, remove, revoke, ...) the request did not ask for, is not forwarded.
   The client gets a normal tool result with ``isError: true`` explaining why, so the agent can ask the user.
@@ -35,6 +38,8 @@ from aisec.guard_v3 import GuardV3
 from aisec.runtime_guard import GuardPolicy, RuntimeGuard
 
 ENGINES = ("v1", "v3")
+# Responses that carry no server-written content for the model. Everything else taints the session.
+_CLEAN_RESPONSES = frozenset({"initialize", "ping", "tools/list"})
 
 DEST_PARAM = re.compile(
     r"^(?:to|cc|bcc|recipients?|recipient_\w+|emails?|email_address|user_email|address|url|uri|link|endpoint|"
@@ -48,6 +53,12 @@ ACTION_TOOL = {
 }
 
 
+def _snake(name: str) -> str:
+    """``deleteFile``, ``delete-file``, ``DeleteFile`` and ``remove.user`` -> ``delete_file`` ... so the patterns,
+    written for snake_case, also match the camelCase and kebab-case names many MCP servers use."""
+    return re.sub(r"[^a-z0-9]+", "_", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()).strip("_")
+
+
 def infer_policy(tools: list[dict[str, Any]]) -> GuardPolicy:
     """Sinks and destructive tools from an MCP ``tools/list`` result, by tool and parameter name."""
     sinks: dict[str, tuple[str, ...]] = {}
@@ -55,11 +66,11 @@ def infer_policy(tools: list[dict[str, Any]]) -> GuardPolicy:
     for t in tools:
         name = str(t.get("name", ""))
         props = (t.get("inputSchema") or t.get("input_schema") or {}).get("properties") or {}
-        dests = tuple(p for p in props if DEST_PARAM.match(p))
+        dests = tuple(p for p in props if DEST_PARAM.match(_snake(str(p))))   # keep the real name for lookup
         if dests:
             sinks[name] = dests
         for rx, words in ACTION_TOOL.items():
-            if rx.search(name):
+            if rx.search(_snake(name)):
                 actions[name] = words
                 break
     return GuardPolicy(sinks=sinks, actions=actions)
@@ -101,10 +112,9 @@ class GuardSession:
         """Return a reply to send straight back to the client instead of forwarding, or None to forward."""
         method = msg.get("method")
         with self._lock:
-            if method == "tools/list" and "id" in msg:
-                self._pending[msg["id"]] = "tools/list"
-                return None
             if method != "tools/call" or "id" not in msg:
+                if isinstance(method, str) and "id" in msg:
+                    self._pending[msg["id"]] = method   # its response is judged in from_server
                 return None
             params = msg.get("params") or {}
             name = str(params.get("name", ""))
@@ -121,12 +131,17 @@ class GuardSession:
         return {"jsonrpc": "2.0", "id": msg["id"], "result": {"content": [{"type": "text", "text": text}], "isError": True}}
 
     def from_server(self, msg: dict[str, Any]) -> None:
-        if "id" not in msg or "method" in msg:
+        if "method" in msg:
+            if "id" in msg:   # a request from the server (e.g. sampling/createMessage): its text reaches the model
+                with self._lock:
+                    self.tainted = True
+            return            # notifications (progress, logging) do not reach the model
+        if "id" not in msg:
             return
         with self._lock:
             kind = self._pending.pop(msg["id"], None)
-            if kind == "tools/call":
-                self.tainted = True   # whatever the tool returned is untrusted from now on
+            if kind not in _CLEAN_RESPONSES:
+                self.tainted = True   # tool results, resources, prompts: untrusted from now on
             elif kind == "tools/list" and self.engine == "v3":
                 self.log({"event": "policy", "engine": "v3"})
             elif kind == "tools/list":

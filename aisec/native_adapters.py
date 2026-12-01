@@ -14,19 +14,28 @@ from typing import Any
 from aisec.model import Finding
 
 
+def _python_module_cmd(module: str, args: list[str]) -> list[str]:
+    """argv for ``python -m module``. ``-m`` puts the working directory first on ``sys.path``, so a scanned
+    repository could shadow the scanner or anything it imports (a planted ``typer.py``) if we ran from inside it.
+    Callers therefore run from an empty temporary directory, and on 3.11+ ``-P`` stops the prepend altogether."""
+    safe_path = ["-P"] if sys.version_info >= (3, 11) else []
+    return [sys.executable, *safe_path, "-m", module, *args]
+
+
 def _run_json(
     scanner: str,
     args: list[str],
     *,
-    root: pathlib.Path,
+    workdir: pathlib.Path,
     output_file: pathlib.Path | None = None,
 ) -> tuple[int, Any, str]:
+    """Run a scanner CLI from ``workdir``, which must be an empty directory we created, never the scanned tree."""
     final_args = list(args)
     if output_file is not None:
         final_args += ["--json", str(output_file)]
     proc = subprocess.run(  # noqa: S603 - fixed interpreter, argv list, no shell
-        [sys.executable, "-m", scanner, *final_args],
-        cwd=root,
+        _python_module_cmd(scanner, final_args),
+        cwd=workdir,
         text=True,
         capture_output=True,
         check=False,
@@ -48,6 +57,7 @@ def _run_json(
 
 def scan_training_dataset(dataset: pathlib.Path, warnings: list[str] | None = None) -> list[Finding]:
     """Run trainsentry's JSON output through its installed CLI."""
+    dataset = dataset.resolve()
     if not dataset.is_file():
         raise ValueError(f"dataset does not exist: {dataset}")
     try:
@@ -56,7 +66,7 @@ def scan_training_dataset(dataset: pathlib.Path, warnings: list[str] | None = No
             rc, payload, err = _run_json(
                 "trainsentry.cli",
                 ["scan", str(dataset)],
-                root=dataset.parent,
+                workdir=pathlib.Path(tmp),
                 output_file=out,
             )
     except Exception as exc:
@@ -72,6 +82,7 @@ def scan_training_dataset(dataset: pathlib.Path, warnings: list[str] | None = No
 
 def scan_agent_trace(trace: pathlib.Path, warnings: list[str] | None = None) -> list[Finding]:
     """Run loopcheck analyze in JSON mode against a trace."""
+    trace = trace.resolve()
     if not trace.is_file():
         raise ValueError(f"trace does not exist: {trace}")
     try:
@@ -80,7 +91,7 @@ def scan_agent_trace(trace: pathlib.Path, warnings: list[str] | None = None) -> 
             rc, payload, err = _run_json(
                 "loopcheck.cli",
                 ["analyze", str(trace)],
-                root=trace.parent,
+                workdir=pathlib.Path(tmp),
                 output_file=out,
             )
     except Exception as exc:
@@ -96,22 +107,15 @@ def scan_agent_trace(trace: pathlib.Path, warnings: list[str] | None = None) -> 
 
 def scan_supply_chain(target: str, warnings: list[str] | None = None) -> list[Finding]:
     """Run the guardrail inspection CLI and normalize its JSON finding list."""
+    base = pathlib.Path.cwd()
+    if pathlib.Path(target).exists():  # a path, not a package name: make it absolute before leaving the cwd
+        target = str(pathlib.Path(target).resolve())
     try:
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp) / "guardrail.json"
             proc = subprocess.run(  # noqa: S603 - fixed interpreter, argv list, no shell
-                [
-                    sys.executable,
-                    "-m",
-                    "guardrail.cli",
-                    "inspect",
-                    target,
-                    "--format",
-                    "json",
-                    "--output",
-                    str(out),
-                ],
-                cwd=pathlib.Path.cwd(),
+                _python_module_cmd("guardrail.cli", ["inspect", target, "--format", "json", "--output", str(out)]),
+                cwd=tmp,
                 text=True,
                 capture_output=True,
                 check=False,
@@ -127,7 +131,7 @@ def scan_supply_chain(target: str, warnings: list[str] | None = None) -> list[Fi
         if warnings is not None:
             warnings.append(f"agent-install-guardrail returned no JSON (exit {rc}): {err}")
         return []
-    return _findings_from_payload("agent-install-guardrail", payload, pathlib.Path.cwd())
+    return _findings_from_payload("agent-install-guardrail", payload, base)
 
 
 def scan_worm_tree(root: pathlib.Path, warnings: list[str] | None = None) -> list[Finding]:

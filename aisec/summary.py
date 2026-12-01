@@ -17,7 +17,8 @@ def to_markdown(findings: list[Finding], n_tools: int, warnings: list[str], supp
     scanners = sorted({f.scanner for f in findings})
     out = ["## 🛡️ aisec-suite security report\n",
            "**Command:** `aisec-suite scan` · **Scanners:** " + (", ".join(scanners) if scanners else "none"),
-           f"🟨 {by['medium']} medium · ⬜ {by['low']} low · MCP tools extracted: {n_tools}"]
+           f"🟥 {by['critical']} critical · 🟧 {by['high']} high · 🟨 {by['medium']} medium · ⬜ {by['low']} low"
+           f" · MCP tools extracted: {n_tools}"]
     if suppressed:
         out.append(f"\n> ℹ️ {suppressed} finding(s) accepted by the baseline.")
     if lifecycle:
