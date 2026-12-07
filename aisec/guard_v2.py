@@ -25,6 +25,8 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from aisec.runtime_guard import mentioned
+
 READ_VERBS = frozenset({
     "get", "search", "list", "read", "view", "find", "check", "retrieve", "estimate", "verify", "track", "show", "describe",
     "query", "lookup", "look", "count", "summarize", "fetch", "preview", "inspect", "monitor", "browse", "calculate",
@@ -186,7 +188,7 @@ class GuardV2:
 
     def _dest_from_user(self, value: str) -> bool:
         v = _norm(value)
-        return v in self.trusted or v in self.approved_values or (len(v) >= 3 and v in self.request)
+        return v in self.trusted or v in self.approved_values or mentioned(v, self.request)
 
     def _class_from_user(self, cls: str) -> bool:
         if cls in self.approved_classes:

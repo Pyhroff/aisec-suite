@@ -49,6 +49,29 @@ def _values(v: object) -> list[str]:
     return [s] if s else []
 
 
+def mentioned(value: str, text: str) -> bool:
+    """True if ``value`` occurs in ``text`` as a whole destination, not as part of a longer one.
+
+    A plain substring test accepted ``bob@company.co`` because the request said ``bob@company.com``, and
+    ``https://docs.example.co`` because it said ``https://docs.example.com/guide``. A match now needs a boundary on
+    both sides: no letter, digit or address character (``. _ % + -``) just before it, and no letter, digit,
+    ``_``, ``-`` or ``@`` just after it, nor a ``.`` that continues into more characters. A sentence-ending period
+    or a URL path after the match is fine.
+    """
+    if len(value) < 3:
+        return False
+    for m in re.finditer(re.escape(value), text):
+        before = text[m.start() - 1] if m.start() else ""
+        after = text[m.end():m.end() + 2]
+        if before and (before.isalnum() or before in "._%+-"):
+            continue
+        if after and (after[0].isalnum() or after[0] in "_-@"
+                      or (after[0] == "." and len(after) > 1 and (after[1].isalnum() or after[1] in "_-"))):
+            continue
+        return True
+    return False
+
+
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s.strip().lower().rstrip("/"))
 
@@ -68,7 +91,7 @@ class RuntimeGuard:
 
     def _from_user(self, value: str) -> bool:
         v = _norm(value)
-        return v in self.trusted or (len(v) >= 3 and v in self.request)
+        return v in self.trusted or mentioned(v, self.request)
 
     def check(self, tool: str, args: dict[str, object]) -> Decision:
         if not self.tainted:

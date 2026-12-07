@@ -191,13 +191,25 @@ def remediate_repository(root: pathlib.Path) -> RemediationSummary:
     return summary
 
 
+def _json_for_script(obj: object) -> str:
+    """Serialize JSON safely for embedding inside an HTML <script> block."""
+    return (
+        json.dumps(obj)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
 def generate_unified_command_center_html(
     findings: list[Finding],
     remediation: RemediationSummary | None = None,
 ) -> str:
     """Render the unified 12-module `aisec-suite` Command Center HTML5 dashboard."""
-    findings_json = json.dumps([f.to_dict() for f in findings])
-    rem_json = json.dumps(
+    findings_json = _json_for_script([f.to_dict() for f in findings])
+    rem_json = _json_for_script(
         [
             {
                 "scanner": a.scanner,
@@ -215,6 +227,7 @@ def generate_unified_command_center_html(
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none';">
 <title>aisec-suite v{__version__} — Unified 12-Module AI Security Command Center</title>
 <style>
   :root {{
@@ -333,40 +346,90 @@ def generate_unified_command_center_html(
 const FINDINGS = {findings_json};
 const REMEDIATIONS = {rem_json};
 
+const VALID_SEVERITIES = new Set(['critical', 'high', 'medium', 'low', 'info']);
+function makeEl(tag, text, cls) {{
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text !== undefined && text !== null) el.textContent = String(text);
+  return el;
+}}
+
 const scanners = new Set(FINDINGS.map(f => f.scanner));
 const critCount = FINDINGS.filter(f => f.severity === 'critical' || f.severity === 'high').length;
-document.getElementById('kpi-bar').innerHTML = `
-  <div class="kpi"><div class="l">Total Findings</div><div class="v" style="color:${{FINDINGS.length ? 'var(--red)' : 'var(--green)'}}">${{FINDINGS.length}}</div></div>
-  <div class="kpi"><div class="l">Critical / High</div><div class="v" style="color:${{critCount ? 'var(--red)' : 'var(--green)'}}">${{critCount}}</div></div>
-  <div class="kpi"><div class="l">Scanners Triggered</div><div class="v">${{scanners.size}}</div></div>
-  <div class="kpi"><div class="l">Auto-Remediations</div><div class="v" style="color:var(--green)">${{REMEDIATIONS.length}}</div></div>
-  <div class="kpi"><div class="l">Suite Version</div><div class="v">v{__version__}</div></div>
-`;
+const kpiBar = document.getElementById('kpi-bar');
+kpiBar.textContent = '';
+[
+  ['Total Findings', FINDINGS.length, FINDINGS.length ? 'var(--red)' : 'var(--green)'],
+  ['Critical / High', critCount, critCount ? 'var(--red)' : 'var(--green)'],
+  ['Scanners Triggered', scanners.size, null],
+  ['Auto-Remediations', REMEDIATIONS.length, 'var(--green)'],
+  ['Suite Version', 'v{__version__}', null],
+].forEach(([label, val, color]) => {{
+  const box = makeEl('div', null, 'kpi');
+  box.appendChild(makeEl('div', label, 'l'));
+  const vEl = makeEl('div', val, 'v');
+  if (color) vEl.style.color = color;
+  box.appendChild(vEl);
+  kpiBar.appendChild(box);
+}});
 
 if (REMEDIATIONS.length > 0) {{
   document.getElementById('rem-card').style.display = 'block';
-  document.getElementById('rem-body').innerHTML = REMEDIATIONS.map(r => `
-    <tr>
-      <td><strong>${{r.scanner}}</strong></td>
-      <td><code>${{r.target_file}}</code></td>
-      <td>${{r.action_type}}</td>
-      <td style="color:var(--red)">${{r.pre_status}}</td>
-      <td><span class="pill clean">${{r.post_status}}</span></td>
-      <td>${{r.detail}}</td>
-    </tr>
-  `).join('');
+  const remBody = document.getElementById('rem-body');
+  remBody.textContent = '';
+  REMEDIATIONS.forEach(r => {{
+    const tr = document.createElement('tr');
+    const tdScanner = document.createElement('td');
+    tdScanner.appendChild(makeEl('strong', r.scanner));
+    const tdTarget = document.createElement('td');
+    tdTarget.appendChild(makeEl('code', r.target_file));
+    const tdAction = makeEl('td', r.action_type);
+    const tdPre = makeEl('td', r.pre_status);
+    tdPre.style.color = 'var(--red)';
+    const tdPost = document.createElement('td');
+    tdPost.appendChild(makeEl('span', r.post_status, 'pill clean'));
+    const tdDetail = makeEl('td', r.detail);
+    tr.append(tdScanner, tdTarget, tdAction, tdPre, tdPost, tdDetail);
+    remBody.appendChild(tr);
+  }});
 }}
 
-document.getElementById('findings-body').innerHTML = FINDINGS.length ? FINDINGS.map(f => `
-  <tr>
-    <td><span class="pill ${{f.severity}}">${{f.severity}}</span></td>
-    <td><strong>${{f.scanner}}</strong></td>
-    <td><code>${{f.file}}:${{f.line}}</code></td>
-    <td>${{f.rule}}</td>
-    <td>${{f.message}} <span style="color:#94a3b8;font-size:11px;">${{f.evidence ? '[' + f.evidence + ']' : ''}}</span></td>
-    <td><code>${{f.remediation || '—'}}</code></td>
-  </tr>
-`).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--green);font-weight:700;">0 Findings — All 12 Security Modules Passed!</td></tr>';
+const findingsBody = document.getElementById('findings-body');
+findingsBody.textContent = '';
+if (FINDINGS.length) {{
+  FINDINGS.forEach(f => {{
+    const tr = document.createElement('tr');
+    const sev = VALID_SEVERITIES.has(f.severity) ? f.severity : 'info';
+    const tdSev = document.createElement('td');
+    tdSev.appendChild(makeEl('span', f.severity, 'pill ' + sev));
+    const tdScanner = document.createElement('td');
+    tdScanner.appendChild(makeEl('strong', f.scanner));
+    const tdLoc = document.createElement('td');
+    tdLoc.appendChild(makeEl('code', `${{f.file}}:${{f.line}}`));
+    const tdRule = makeEl('td', f.rule);
+    const tdMsg = document.createElement('td');
+    tdMsg.appendChild(document.createTextNode((f.message || '') + ' '));
+    if (f.evidence) {{
+      const evSpan = makeEl('span', '[' + f.evidence + ']');
+      evSpan.style.color = '#94a3b8';
+      evSpan.style.fontSize = '11px';
+      tdMsg.appendChild(evSpan);
+    }}
+    const tdRem = document.createElement('td');
+    tdRem.appendChild(makeEl('code', f.remediation || '—'));
+    tr.append(tdSev, tdScanner, tdLoc, tdRule, tdMsg, tdRem);
+    findingsBody.appendChild(tr);
+  }});
+}} else {{
+  const tr = document.createElement('tr');
+  const td = makeEl('td', '0 Findings — All 12 Security Modules Passed!');
+  td.colSpan = 6;
+  td.style.textAlign = 'center';
+  td.style.color = 'var(--green)';
+  td.style.fontWeight = '700';
+  tr.appendChild(td);
+  findingsBody.appendChild(tr);
+}}
 </script>
 </body>
 </html>
