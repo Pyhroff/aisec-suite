@@ -22,7 +22,7 @@ Every specialist should expose the same chain:
 | Agent loops / behavior | [loopcheck](https://github.com/Pyhroff/loopcheck) | public source, not on PyPI |
 | Agent install supply chain | agent-install-guardrail | private |
 | Package worms | wormsentry | private, early |
-| Formal checks of tool state machines | [specprove-sec](https://github.com/Pyhroff/specprove-sec) | public source, research prototype |
+| Formal checks of tool state machines | specprove-sec | private research prototype |
 | Weights, inference attestation, activation traces, stream side channels | weightspecter, attestinfer, circuitshield, tokenspecter | private research preview, synthetic fixtures only |
 | Attack-side testing of the detectors | [adversagen](https://github.com/Pyhroff/adversagen) | public source, research |
 
