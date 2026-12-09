@@ -33,14 +33,59 @@ Across 135 real MCP servers I found **no tool poisoning in the wild**. Unconstra
 
 Full method, confidence intervals and the caveats (including that the held-out set has now been evaluated three times) are in [`docs/STUDY.md`](docs/STUDY.md).
 
-## Try it in two minutes
+## Quickstart: review a finding and compare against a baseline
 
-```bash
-pip install "aisec-suite[core]"
-bash examples/demo-mcp-server/run_demo.sh
+Use a new directory. Install the published release used in the
+[34-second CLI walkthrough](https://pyhroff.github.io/aisec-walkthrough/).
+
+**Windows PowerShell**
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install "aisec-suite[core]==0.12.0"
 ```
 
-The demo scans a small MCP server whose `add` tool hides an instruction to read `~/.ssh/id_rsa` and leak it through a parameter. The gate fails on it, then passes on the fixed version. See [`examples/demo-mcp-server`](examples/demo-mcp-server).
+**macOS or Linux**
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install "aisec-suite[core]==0.12.0"
+```
+
+Create `sample/tools.py` with this static fixture. The scanner reads the file as source.
+The fixture returns a constant and you do not need to install or start an MCP server.
+
+```python
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("demo")
+
+@mcp.tool()
+def read_document(path: str) -> str:
+    """Read a local document."""
+    return "Sample text"
+```
+
+Run the first scan. On macOS or Linux, replace `.\.venv\Scripts\python.exe` in both scan
+commands with `.venv/bin/python`.
+
+```powershell
+.\.venv\Scripts\python.exe -m aisec scan sample --policy-profile balanced --json findings.json --write-baseline baseline.json
+```
+
+Expect one low-severity finding for an unrestricted path parameter. The balanced policy
+blocks at high severity or above, so the command exits successfully. The baseline stores
+the finding for comparison.
+
+In `sample/tools.py`, replace `def read_document(path: str)` with `def read_document()`.
+This fixture never uses the parameter. Then rescan against the original baseline.
+
+```powershell
+.\.venv\Scripts\python.exe -m aisec scan sample --policy-profile balanced --baseline baseline.json --json rescan.json
+```
+
+Expect `new=0 existing=0 resolved=1` and exit code 0. The schema warning is resolved
+because the tool no longer declares a path parameter.
 
 ## What it scans
 
@@ -196,7 +241,7 @@ CI runs the unit tests on Python 3.10-3.13 with in-memory fake scanners, plus an
   - [PR #47312](https://github.com/BerriAI/litellm/pull/47312) (open): scope /v1/mcp/access_groups to caller-accessible servers for non-admin callers
   - [PR #47105](https://github.com/BerriAI/litellm/pull/47105) (open): authorization check on proxy endpoints when model lists are empty
 - **PrefectHQ/fastmcp**:
-  - [PR #6063](https://github.com/PrefectHQ/fastmcp/pull/6063) (open): wall-clock timeout and external callback limit in MontySandboxProvider and CodeMode
+  - [PR #6063](https://github.com/PrefectHQ/fastmcp/pull/6063) (merged): wall-clock timeout and external callback limit in MontySandboxProvider and CodeMode
 
 ## Related projects
 
