@@ -94,7 +94,8 @@ because the tool no longer declares a path parameter.
 | MCP tool descriptions, schemas, permission scope | `mcpaudit` + built-in structural detector and reachability (`--reach`) | **Published** (`pip install "aisec-suite[core]"`) |
 | Agent memory / context files (`CLAUDE.md`, `.cursorrules`, ...) | `memsentry` | **Published** |
 | RAG source documents | `ragsentry` | **Published** |
-| Fine-tuning datasets, agent traces | [`trainsentry`](https://github.com/Pyhroff/trainsentry), [`loopcheck`](https://github.com/Pyhroff/loopcheck) | Public source, not on PyPI; adapters included |
+| Fine-tuning datasets | `trainsentry` | Private source; adapter included |
+| Agent traces | [`loopcheck`](https://github.com/Pyhroff/loopcheck) | Public source, not on PyPI; adapter included |
 | Package installs, package worms | `agent-install-guardrail`, `wormsentry` | Private, adapters included |
 | Formal checks of tool state machines | `specprove-sec` | Private research prototype, adapter included |
 | Model weights, inference receipts, activation traces, streaming side channels | `weightspecter`, `attestinfer`, `circuitshield`, `tokenspecter` | Research preview, private, evaluated only on synthetic fixtures |
