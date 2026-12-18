@@ -272,6 +272,14 @@ def _poison_level(tool: dict[str, Any]) -> int:
         return -1
 
 
+def _as_dict(val: Any) -> dict[str, Any]:
+    return val if isinstance(val, dict) else {}
+
+
+def _as_str_list(val: Any) -> list[str]:
+    return [str(x) for x in val] if isinstance(val, list) else []
+
+
 def _norm_schema_prop(prop: Any) -> dict[str, Any]:
     if not isinstance(prop, dict):
         return {}
@@ -318,12 +326,12 @@ def _diff_tools(base_root: pathlib.Path, head_root: pathlib.Path, include_tests:
     for name in sorted(set(base_tools) & set(head_tools)):
         bt, ht = base_tools[name], head_tools[name]
         h_file, h_line = str(ht.get("file", ".")), int(ht.get("line", 1))
-        b_schema = bt.get("input_schema") if isinstance(bt.get("input_schema"), dict) else {}
-        h_schema = ht.get("input_schema") if isinstance(ht.get("input_schema"), dict) else {}
-        b_props = b_schema.get("properties") if isinstance(b_schema.get("properties"), dict) else {}
-        h_props = h_schema.get("properties") if isinstance(h_schema.get("properties"), dict) else {}
-        b_req = set(b_schema.get("required") or [])
-        h_req = set(h_schema.get("required") or [])
+        b_schema = _as_dict(bt.get("input_schema"))
+        h_schema = _as_dict(ht.get("input_schema"))
+        b_props = _as_dict(b_schema.get("properties"))
+        h_props = _as_dict(h_schema.get("properties"))
+        b_req = set(_as_str_list(b_schema.get("required")))
+        h_req = set(_as_str_list(h_schema.get("required")))
 
         for p in sorted(set(h_props) - set(b_props)):
             changes.append(

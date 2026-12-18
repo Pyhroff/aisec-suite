@@ -13,6 +13,14 @@
     },
     {
       "scanner": "ragsentry",
+      "file": "aisec/controlled_eval.py"
+    },
+    {
+      "scanner": "ragsentry",
+      "file": "aisec/playground.py"
+    },
+    {
+      "scanner": "ragsentry",
       "file": "benchmarks/poison/**"
     },
     {
