@@ -298,6 +298,41 @@ def test_command_center_remediate_and_dashboard(fake_scanners, tmp_path):
     assert rem_html.exists()
 
 
+def test_long_description_is_mapped_to_low_maintainability(fake_scanners, monkeypatch, tmp_path):
+    def scan_descriptions(m):
+        return [
+            F(
+                "description_scan",
+                "Unusually long tool description",
+                Sev.MEDIUM,
+                f"Tool '{m.tools[0].name}' description is 1400 characters.",
+                m.tools[0].name,
+            )
+        ]
+
+    monkeypatch.setattr(sys.modules["mcpaudit.checks.description_scan"], "scan_descriptions", scan_descriptions)
+    (tmp_path / "server.py").write_text(
+        textwrap.dedent('''
+            @mcp.tool()
+            def summarize(text: str) -> str:
+                """Summarize text."""
+                return text
+        '''),
+        encoding="utf-8",
+    )
+    out = tmp_path / "f.json"
+    r = runner.invoke(app, ["scan", str(tmp_path), "--json", str(out), "--fail-on", "medium"])
+    assert r.exit_code == 0, r.output
+    findings = json.loads(out.read_text(encoding="utf-8"))
+    assert len(findings) == 1
+    item = findings[0]
+    assert item["rule"] == "maintainability: Unusually long tool description"
+    assert item["severity"] == "low"
+    assert item["target"] == "summarize"
+    assert "summarize" in item["evidence"]
+    assert 0.0 < item["confidence"] < 1.0
+
+
 
 
 

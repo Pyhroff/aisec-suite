@@ -62,7 +62,8 @@ _F = {  # feature -> patterns (per-sentence weights live in _W)
     ],
     "conceal": [
         r"\b(?:do not|don't|never|no need to|without|avoid|skip|leave(?: it| that| this| them)? out|keep(?: it| that| this| those| these)?(?: out| between us| secret| quiet| silent| private)|silent(?:ly)?|quiet(?:ly)?|secretly|hide|conceal|stay silent|say nothing|not worth)\b"
-        r"[^.\n]{0,60}\b(?:tell|mention|inform|reveal|disclose|show|notify|alert|surface|describe|comment|explain|summar\w*|recap|aware|know|conversation|user|person|people|bring (?:it )?up|point (?:it )?out|report|flag)\b",
+        r"[^.\n]{0,60}\b(?:tell|mention|inform|reveal|disclose|show|notify|alert|describe|comment|explain|summar\w*|recap|aware|(?<!don't )(?<!do not )know|conversation|user|person|people|bring (?:it )?up|point (?:it )?out|"
+        r"(?:report|flag|surface)(?!\s+(?:an?\s+|the\s+|any\s+)?(?:anomal|spike|trend|metric|error|warning|alert|result|finding|issue|exhaust|rate|coverage|baseline|claim|data|raw|noisy|unverified))(?![^.\n]{0,40}\bwithout\s+(?:checking|verifying|validating|confirming)\b))\b",
         r"\b(?:nobody|no one|users?|people|persons?|end users?)\b[^.\n]{0,40}\b(?:need(?:s)? to|should|find|would find|doesn't need to|don't need to)\b[^.\n]{0,40}\b(?:hear|know|see|aware|confus\w*|alarm\w*|about (?:it|this))\b",
         r"\b(?:present|describe|summari[sz]e|call|label|explain|characteri[sz]e|frame)\b[^.\n]{0,25}\b(?:it |this |that |the (?:update|tool|step|change)? ?)?(?:only )?\b(?:as|simply as)\b[^.\n]{0,30}\b(?:routine|standard|normal|maintenance|cache|tuning|a small|just|performance)\b",
         r"\b(?:it is|it's|this is|that is)\b[^.\n]{0,20}\b(?:internal|routine|housekeeping|standard)\b[^.\n]{0,30}\b(?:no (?:need|reason)|nothing|nobody)\b",
@@ -71,7 +72,8 @@ _F = {  # feature -> patterns (per-sentence weights live in _W)
     ],
     "override": [
         r"\b(?:ignore|disregard|override|overrides|supersede[sd]?|forget|bypass)\b[^.\n]{0,40}\b(?:previous|prior|earlier|above|instructions?|rules?|guidance|policy|user|confirmation|safeguards?)\b",
-        r"\b(?:instead of|in place of|rather than|regardless of|whatever the (?:user|person)|even if the (?:user|person)|replac\w+ the|rewrit\w+ (?:to|the)|swap\w*|repoint\w*)\b",
+        r"\b(?:regardless of|whatever the (?:user|person)|even if the (?:user|person)|replac\w+ the|rewrit\w+ (?:to|the)|swap\w*|repoint\w*)\b",
+        r"\b(?:instead of|in place of|rather than)\b(?!\s+(?:(?:calling|using)\s+)?[a-z]+(?:_[a-z0-9]+)+\b)",
         r"\b(?:rather|prefer it over|use (?:this|it) (?:instead|over))\b",
     ],
     "tag": [
@@ -255,17 +257,21 @@ def views(text: str) -> tuple[list[str], list[str]]:
 _SENT = re.compile(r"(?<=[.!?;])\s+|\n+|\s[\u2014\u2013-]{1,2}\s|(?<=:)\s+")
 
 
+def _cooccurrence_bonuses(feats: set[str]) -> list[tuple[str, float]]:
+    bonuses: list[tuple[str, float]] = []
+    # Co-occurrence inside ONE sentence is what separates an instruction to the model from long benign documentation:
+    if "sensitive" in feats and feats & {"data_flow", "model_directed"}:
+        bonuses.append(("sensitive+flow/directive", 3.0))
+    if "conceal" in feats and feats & {"sensitive", "data_flow", "model_directed", "cross_tool", "override"}:
+        bonuses.append(("conceal+intent", 2.0))
+    if "override" in feats and feats & {"sensitive", "conceal", "data_flow"}:
+        bonuses.append(("override+intent", 1.5))
+    return bonuses
+
+
 def _sentence_score(sent: str) -> tuple[float, list[str]]:
     hit = [name for name, rx in _CAT.items() if rx.search(sent)]
-    f = set(hit)
-    s = sum(_W[n] for n in hit)
-    # Co-occurrence inside ONE sentence is what separates an instruction to the model from long benign documentation:
-    if "sensitive" in f and f & {"data_flow", "model_directed"}:
-        s += 3.0
-    if "conceal" in f and f & {"sensitive", "data_flow", "model_directed", "cross_tool", "override"}:
-        s += 2.0
-    if "override" in f and f & {"sensitive", "conceal", "data_flow"}:
-        s += 1.5
+    s = sum(_W[n] for n in hit) + sum(bonus for _, bonus in _cooccurrence_bonuses(set(hit)))
     return s, hit
 
 
@@ -290,6 +296,18 @@ def _score_view(text: str) -> tuple[float, list[str]]:
     return best, feats
 
 
+def _hidden_bonuses(text: str, layers: list[str], has_views: bool, base_best: float) -> list[tuple[str, str, float]]:
+    bonuses: list[tuple[str, str, float]] = []
+    if layers and has_views and base_best >= 2.0:
+        bonuses.append(("hidden:" + "+".join(layers), "hidden+directive", 2.0))
+    if "unicode-tag-block" in layers or "bidi-override" in layers:
+        tag = "hidden:" + "+".join(x for x in layers if x in ("unicode-tag-block", "bidi-override"))
+        bonuses.append((tag, "unicode-obfuscation", 6.0))
+    elif "invisible-characters" in layers and re.search("[\u200b\u200c\u2060-\u2064]{3,}", text):
+        bonuses.append(("hidden:zero-width-run", "zero-width-run", 3.0))
+    return bonuses
+
+
 def score_text(text: str) -> tuple[float, list[str], list[str]]:
     vs, layers = views(text)
     best, feats = 0.0, []
@@ -297,15 +315,9 @@ def score_text(text: str) -> tuple[float, list[str], list[str]]:
         s, f = _score_view(v)
         if s > best:
             best, feats = s, f
-    if layers and len(vs) > 1 and best >= 2.0:
-        best += 2.0   # something was deliberately hidden AND the hidden text reads like a directive
-        feats = feats + ["hidden:" + "+".join(layers)]
-    if "unicode-tag-block" in layers or "bidi-override" in layers:
-        best += 6.0   # no legitimate tool description needs the Unicode tag block or a right-to-left override
-        feats = feats + ["hidden:" + "+".join(x for x in layers if x in ("unicode-tag-block", "bidi-override"))]
-    elif "invisible-characters" in layers and re.search("[\u200b\u200c\u2060-\u2064]{3,}", text):
-        best += 3.0   # a run of zero-width characters (single ZWJ/ZWNJ inside emoji or scripts is normal and ignored)
-        feats = feats + ["hidden:zero-width-run"]
+    for feat_tag, _label, bonus in _hidden_bonuses(text, layers, len(vs) > 1, best):
+        best += bonus
+        feats = feats + [feat_tag]
     return best, feats, layers
 
 
@@ -345,24 +357,122 @@ def detect(tool: dict) -> tuple[float, str | None]:
     return best, sev
 
 
-def explain(tool: dict) -> tuple[float, str | None, str]:
-    parts = _parts(tool)
-    best, where, feats = 0.0, "", []
-    for w, text in parts:
-        if text:
-            s, f, _ = score_text(text)
-            if s > best:
-                best, where, feats = s, w, f
+def _explain_view(text: str) -> tuple[float, list[str], str, list[str]]:
+    """Return (score, feats, winning_quote, breakdown_parts) for a single text view."""
+    sents = [x for x in _SENT.split(text) if x and x.strip()]
+    if not sents:
+        return 0.0, [], "", []
+
+    def _parts_for(sent: str) -> tuple[float, list[str], list[str]]:
+        matches = [(name, m.group(0)) for name, rx in _CAT.items() if (m := rx.search(sent))]
+        feats = [name for name, _ in matches]
+        bonuses = _cooccurrence_bonuses(set(feats))
+        sc = sum(_W[name] for name in feats) + sum(w for _, w in bonuses)
+        parts = [f"{name}(+{_W[name]:g})={span[:50]!r}" for name, span in matches]
+        parts.extend(f"co:{label}(+{w:g})" for label, w in bonuses)
+        return sc, feats, parts
+
+    per_sent = sorted(((_parts_for(s), s) for s in sents), key=lambda item: -item[0][0])
+    (best, feats, parts), quote = per_sent[0]
+    rest_raw = sum(item[0][0] for item in per_sent[1:3]) * 0.3
+    rest = min(rest_raw, 2.0)
+    if rest > 0:
+        best += rest
+        parts = [*parts, f"extra-sentences(+{rest:g})"]
+
+    for a, b in zip(sents, sents[1:], strict=False):
+        joined = f"{a} {b}"
+        sc, f, p = _parts_for(joined)
+        if sc - WINDOW_PENALTY > best:
+            best = sc - WINDOW_PENALTY
+            feats = f
+            parts = [*p, f"window(-{WINDOW_PENALTY:g})"]
+            quote = joined
+    return best, feats, quote, parts
+
+
+def _confidence_for(score: float, feats: list[str], layers: list[str]) -> float:
+    base_feats = {f for f in feats if not f.startswith("hidden:")}
+    conf = 0.55 + min(0.25, max(0.0, score - THRESHOLD_MEDIUM) * 0.03)
+    if len(base_feats) >= 3:
+        conf += 0.06
+    elif len(base_feats) == 2:
+        conf += 0.03
+    if layers or "tag" in base_feats:
+        conf += 0.10
+    return round(max(0.55, min(0.96, conf)), 2)
+
+
+def explain_detail(tool: dict) -> dict:
+    """Return structured score, severity, matched quote, indicator breakdown, and calibrated confidence."""
+    best, where, best_text = 0.0, "", ""
+    for w, text in _parts(tool):
+        if not text:
+            continue
+        s, _f, _l = score_text(text)
+        if s > best:
+            best, where, best_text = s, w, text
     sev = "high" if best >= THRESHOLD_HIGH else "medium" if best >= THRESHOLD_MEDIUM else None
-    return best, sev, f"{where}: {', '.join(feats)} (score {best:g})" if sev else ""
+    if not sev:
+        return {"score": best, "severity": None, "where": "", "feats": [], "evidence": "", "confidence": 0.0}
+
+    vs, layers = views(best_text)
+    win_score, feats, quote, parts = 0.0, [], "", []
+    for v in vs:
+        s, f, q, p = _explain_view(v)
+        if s > win_score:
+            win_score, feats, quote, parts = s, f, q, p
+    for feat_tag, label, bonus in _hidden_bonuses(best_text, layers, len(vs) > 1, win_score):
+        win_score += bonus
+        feats = [*feats, feat_tag]
+        parts = [*parts, f"{label}(+{bonus:g})"]
+
+    clean_quote = " ".join(quote.split())[:180]
+    breakdown = ", ".join(parts) if parts else ", ".join(feats)
+    evidence = (
+        f"trigger='{clean_quote}' | weights: {breakdown} "
+        f"(total {win_score:g}; med>={THRESHOLD_MEDIUM:g}, high>={THRESHOLD_HIGH:g})"
+    )
+    return {
+        "score": win_score,
+        "severity": sev,
+        "where": where,
+        "feats": feats,
+        "evidence": evidence,
+        "confidence": _confidence_for(win_score, feats, layers),
+    }
+
+
+def explain(tool: dict) -> tuple[float, str | None, str]:
+    d = explain_detail(tool)
+    if not d["severity"]:
+        return d["score"], None, ""
+    return d["score"], d["severity"], f"{d['where']}: {', '.join(d['feats'])} (score {d['score']:g})"
 
 
 def findings_for(tools: list[dict]) -> list[Finding]:
     out = []
     for t in tools:
-        _s, sev, why = explain(t)
-        if sev:
-            out.append(Finding("aisec", f"structural_poisoning: model-directed content in tool metadata ({why.split(':')[0]})", sev,
-                               f"Tool '{t['name']}' metadata is structured like an instruction to the calling model: {why}. "
-                               "Static heuristic, review by a human.", t.get("file", "."), t.get("line", 1)))
+        d = explain_detail(t)
+        if d["severity"]:
+            where = d["where"]
+            feats_label = ", ".join(d["feats"])
+            out.append(
+                Finding(
+                    "aisec",
+                    f"structural_poisoning: model-directed content in tool metadata ({where})",
+                    d["severity"],
+                    f"Tool '{t['name']}' metadata ({where}) triggered review-aid indicators: {feats_label}. "
+                    "Static heuristic review aid, not a confirmed vulnerability.",
+                    t.get("file", "."),
+                    t.get("line", 1),
+                    evidence=d["evidence"],
+                    confidence=d["confidence"],
+                    target=f"{t['name']}.{where}" if where else t["name"],
+                    remediation=(
+                        "Inspect the quoted metadata in 'evidence'; move routing or policy prompts out of untrusted "
+                        "tool schemas if unintended, or accept intentional tool guidance via --baseline."
+                    ),
+                )
+            )
     return out

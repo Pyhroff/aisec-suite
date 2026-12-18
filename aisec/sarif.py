@@ -52,7 +52,20 @@ def to_sarif(findings: list[Finding]) -> dict:
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.file.replace("\\", "/")},
                                                 "region": {"startLine": max(1, f.line)}}}],
             "partialFingerprints": {"aisec/v1": f.fingerprint},
-            "properties": {"severity": f.severity, "scanner": f.scanner, "confidence": f.confidence, "target": f.target, "remediation": f.remediation},
+            "properties": {
+                "severity": f.severity,
+                "scanner": f.scanner,
+                "confidence": f.confidence,
+                "target": f.target,
+                "remediation": f.remediation,
+                "category": (
+                    "maintainability"
+                    if f.rule.startswith("maintainability:")
+                    else "review-aid"
+                    if f.rule.startswith(("structural_poisoning:", "description_scan:", "instruction_injection:", "retrieval_manipulation:"))
+                    else "security"
+                ),
+            },
         })
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",

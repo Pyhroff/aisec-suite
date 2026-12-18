@@ -33,6 +33,67 @@ def _walk(root: pathlib.Path):
                 yield p
 
 
+_MAINTAINABILITY_TITLES = {"Unusually long tool description", "Empty tool description"}
+_REACH_CONFIDENCE = {"sink_unguarded": 0.90, "unknown": 0.65, "sink_guarded": 0.45, "no_sink": 0.30}
+
+
+def _mcpaudit_finding(
+    f,
+    file_path: str,
+    line: int,
+    *,
+    sev: str,
+    reach_mode: str = "annotate",
+    reach_verdict: str | None = None,
+    reach_note: str = "",
+) -> Finding:
+    target = getattr(f, "tool", "") or ""
+    detail_snip = " ".join(str(f.detail).split())[:180]
+    if f.check == "description_scan" and f.title in _MAINTAINABILITY_TITLES:
+        remediation = (
+            "Trim verbose tool descriptions or move long docs outside prompt metadata."
+            if "long" in f.title.lower()
+            else "Add a concise description summarizing tool purpose and parameters."
+        )
+        return Finding(
+            "mcpaudit",
+            f"maintainability: {f.title}",
+            "low",
+            f.detail,
+            file_path,
+            line,
+            evidence=f"tool={target}; {detail_snip}" if target else detail_snip,
+            confidence=0.45,
+            target=target,
+            remediation=remediation,
+        )
+    if f.check == "permission_scope":
+        evidence = reach_note or (
+            f"tool={target}; declared capability scope (reach={reach_mode})"
+            if target
+            else f"declared capability scope (reach={reach_mode})"
+        )
+        confidence = _REACH_CONFIDENCE.get(reach_verdict or "", 0.60)
+        remediation = "Constrain inputs (path containment, URL allowlist, or least-privilege scope)."
+    else:
+        title_l = f.title.lower()
+        confidence = 0.95 if "zero-width" in title_l else 0.55 if "cross-tool" in title_l else 0.75
+        evidence = f"tool={target}; {detail_snip}" if target else detail_snip
+        remediation = "Inspect the flagged metadata text and remove any model-directed directive or hidden Unicode."
+    return Finding(
+        "mcpaudit",
+        f"{f.check}: {f.title}",
+        sev,
+        f.detail,
+        file_path,
+        line,
+        evidence=evidence,
+        confidence=confidence,
+        target=target,
+        remediation=remediation,
+    )
+
+
 def scan_mcp_source(root: pathlib.Path, include_tests: bool = False, warnings: list[str] | None = None, reach_mode: str = "annotate", structural: bool = True) -> tuple[list[Finding], int]:
     """Statically extract tools from source, run mcpaudit's static checks. Returns (findings, tools_found)."""
     try:
@@ -51,9 +112,10 @@ def scan_mcp_source(root: pathlib.Path, include_tests: bool = False, warnings: l
         by_name = {t["name"]: t for t in part}
         for f in scan_descriptions(manifest) + check_scope(manifest):
             src = by_name.get(f.tool, {})
-            sev, note = f.severity.value, ""
+            sev, note, verdict = f.severity.value, "", None
             if reach_mode != "off" and f.check == "permission_scope":
                 r = reach.assess(src)
+                verdict = r.verdict
                 sev, note = reach.adjust_severity(sev, r, reach_mode == "strict"), r.note()
                 try:
                     from specprove.ecosystem_bridge import verify_reach_verdict_with_z3
@@ -61,7 +123,17 @@ def scan_mcp_source(root: pathlib.Path, include_tests: bool = False, warnings: l
                     note = f"{note} | {z3_note}" if note else z3_note
                 except ImportError:
                     pass
-            findings.append(Finding("mcpaudit", f"{f.check}: {f.title}", sev, f.detail, src.get("file", "."), src.get("line", 1), note))
+            findings.append(
+                _mcpaudit_finding(
+                    f,
+                    src.get("file", "."),
+                    src.get("line", 1),
+                    sev=sev,
+                    reach_mode=reach_mode,
+                    reach_verdict=verdict,
+                    reach_note=note,
+                )
+            )
     if structural:
         from aisec import poison
         findings += poison.findings_for(tools)
@@ -87,8 +159,9 @@ def scan_manifest_files(root: pathlib.Path, warnings: list[str] | None = None) -
             m = ServerManifest.from_dict(d)
         except Exception:  # noqa: S112 - skip malformed manifests, keep scanning
             continue
+        rel_path = _rel(p, root)
         for f in scan_descriptions(m) + check_scope(m):
-            out.append(Finding("mcpaudit", f"{f.check}: {f.title}", f.severity.value, f.detail, _rel(p, root), 1))
+            out.append(_mcpaudit_finding(f, rel_path, 1, sev=f.severity.value, reach_mode="off"))
     return out
 
 
@@ -104,7 +177,19 @@ def scan_context_files(root: pathlib.Path, warnings: list[str] | None = None) ->
     for p in _walk(root):
         if p.name in CONTEXT_NAMES or (p.parent.name == "rules" and p.parent.parent.name == ".cursor"):
             for f in scan_file(MemoryFile.load(p)):
-                out.append(Finding("memsentry", f"{f.check}: {f.title}", f.severity.value, f.detail, _rel(p, root), f.line))
+                out.append(
+                    Finding(
+                        "memsentry",
+                        f"{f.check}: {f.title}",
+                        f.severity.value,
+                        f.detail,
+                        _rel(p, root),
+                        f.line,
+                        evidence=" ".join(str(f.detail).split())[:180],
+                        confidence=0.85 if "hidden" in f.check.lower() else 0.70,
+                        remediation="Review the flagged instruction in agent context files and remove untrusted overrides.",
+                    )
+                )
     return out
 
 
@@ -134,7 +219,19 @@ def scan_rag_dir(rag_dir: pathlib.Path, root: pathlib.Path, warnings: list[str] 
         if _in_non_document_dir(pathlib.Path(fname), rag_dir):
             continue
         for f in fs:
-            out.append(Finding("ragsentry", f"{f.check}: {f.title}", f.severity.value, f.detail, _rel(pathlib.Path(fname), root), f.line))
+            out.append(
+                Finding(
+                    "ragsentry",
+                    f"{f.check}: {f.title}",
+                    f.severity.value,
+                    f.detail,
+                    _rel(pathlib.Path(fname), root),
+                    f.line,
+                    evidence=" ".join(str(f.detail).split())[:180],
+                    confidence=0.85 if "hidden" in f.check.lower() else 0.70,
+                    remediation="Inspect the flagged RAG source passage and sanitize untrusted instructions before indexing.",
+                )
+            )
     return out
 
 
