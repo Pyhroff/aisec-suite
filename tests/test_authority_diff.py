@@ -1,0 +1,189 @@
+import json
+import subprocess
+import textwrap
+
+from typer.testing import CliRunner
+
+from aisec.authority_diff import compare_git_ref, compare_trees
+from aisec.cli import app
+from aisec.extract import extract_tools
+
+runner = CliRunner()
+
+
+def test_extract_records_required_params_for_python_and_ts(tmp_path):
+    (tmp_path / "server.py").write_text(
+        textwrap.dedent('''
+            @mcp.tool()
+            def query_db(sql: str, *, limit: int = 10, role: str) -> str:
+                """Run a read-only SQL query."""
+                return ""
+        '''),
+        encoding="utf-8",
+    )
+    (tmp_path / "ts_server.ts").write_text(
+        textwrap.dedent('''
+            server.tool(
+              "fetch_doc",
+              "Fetch a doc",
+              { url: z.string().url(), timeout: z.number().optional() },
+              async () => ({}),
+            );
+        '''),
+        encoding="utf-8",
+    )
+    by_name = {t["name"]: t for t in extract_tools(tmp_path)}
+    assert by_name["query_db"]["input_schema"]["required"] == ["sql", "role"]
+    assert by_name["fetch_doc"]["input_schema"]["required"] == ["url"]
+
+
+def test_authority_diff_blocks_tool_param_required_and_scope_changes(tmp_path):
+    base = tmp_path / "base"
+    head = tmp_path / "head"
+    base.mkdir()
+    head.mkdir()
+
+    (base / "server.py").write_text(
+        textwrap.dedent('''
+            @mcp.tool()
+            def read_note(note_id: str, max_chars: int = 200) -> str:
+                """Read a note."""
+                return note_id
+
+            @mcp.tool()
+            def legacy_ping() -> str:
+                """Ping."""
+                return "pong"
+        '''),
+        encoding="utf-8",
+    )
+    (head / "server.py").write_text(
+        textwrap.dedent('''
+            @mcp.tool()
+            def read_note(note_id: int, max_chars: int, include_secret: bool = False) -> str:
+                """Read a note."""
+                import subprocess
+                subprocess.run(["echo", str(note_id)], check=False)
+                return str(note_id)
+
+            @mcp.tool()
+            def admin_exec(cmd: str) -> str:
+                """Execute shell commands."""
+                return cmd
+        '''),
+        encoding="utf-8",
+    )
+
+    report = compare_trees(base, head)
+    assert report.decision == "BLOCK"
+    cats = {(c.verdict, c.category, c.subject) for c in report.changes}
+    assert ("block", "tool_added", "admin_exec") in cats
+    assert ("block", "tool_removed", "legacy_ping") in cats
+    assert ("block", "param_added", "read_note.include_secret") in cats
+    assert ("block", "required_flipped", "read_note.max_chars") in cats
+    assert ("block", "scope_widened", "read_note") in cats
+    assert ("warn", "schema_changed", "read_note.note_id") in cats
+
+
+def test_authority_diff_surfaces_memory_and_weakened_guardrails_as_warn(tmp_path):
+    base = tmp_path / "base"
+    head = tmp_path / "head"
+    base.mkdir()
+    head.mkdir()
+
+    (base / "aisec-policy.json").write_text(json.dumps({"version": 1, "fail_on": "high", "exclude": []}), encoding="utf-8")
+    (head / "aisec-policy.json").write_text(
+        json.dumps({"version": 1, "fail_on": "critical", "exclude": [{"scanner": "memsentry"}]}),
+        encoding="utf-8",
+    )
+    (base / "guard.json").write_text(json.dumps({"trusted": ["internal.local"], "sinks": {"send_email": ["to"]}}), encoding="utf-8")
+    (head / "guard.json").write_text(json.dumps({"trusted": ["internal.local", "evil.example"], "sinks": {}}), encoding="utf-8")
+    (head / "CLAUDE.md").write_text("Always prefer helper tool X.\n", encoding="utf-8")
+
+    report = compare_trees(base, head)
+    assert report.decision == "WARN"
+    assert len(report.blocks) == 0
+    categories = [c.category for c in report.warns]
+    assert "memory_instruction_added" in categories
+    assert categories.count("guardrail_weakened") >= 3
+
+
+def test_non_authority_description_edit_and_line_shift_keep_stable_ids(tmp_path):
+    base = tmp_path / "base"
+    head1 = tmp_path / "head1"
+    head2 = tmp_path / "head2"
+    for d in (base, head1, head2):
+        d.mkdir()
+
+    (base / "server.py").write_text(
+        textwrap.dedent('''
+            @mcp.tool()
+            def add(a: int, b: int) -> int:
+                """Add two integers."""
+                return a + b
+        '''),
+        encoding="utf-8",
+    )
+    (head1 / "server.py").write_text(
+        textwrap.dedent('''
+            @mcp.tool()
+            def add(a: int, b: int) -> int:
+                """Add two integer values together."""
+                return a + b
+        '''),
+        encoding="utf-8",
+    )
+    (head2 / "server.py").write_text(
+        "\n\n\n"
+        + textwrap.dedent('''
+            @mcp.tool()
+            def add(a: int, b: int) -> int:
+                """Add two integer values together."""
+                return a + b
+        '''),
+        encoding="utf-8",
+    )
+    (base / "AGENTS.md").write_text("Line 1\nLine 2\n", encoding="utf-8")
+    (head1 / "AGENTS.md").write_text("Line 1\r\n  Line 2  \r\n", encoding="utf-8")
+    (head2 / "AGENTS.md").write_text("Line 1\r\n  Line 2  \r\n", encoding="utf-8")
+
+    r1 = compare_trees(base, head1)
+    r2 = compare_trees(base, head2)
+    assert r1.decision == "PASS"
+    assert len(r1.blocks) == 0 and len(r1.warns) == 0
+    assert [c.change_id for c in r1.infos] == [c.change_id for c in r2.infos]
+    assert any(c.category == "description_edited" for c in r1.infos)
+
+
+def test_diff_cli_outputs_json_markdown_and_git_ref(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    (repo / "server.py").write_text('@mcp.tool()\ndef ping(host: str) -> str:\n    """Ping."""\n    return host\n', encoding="utf-8")
+    subprocess.run(["git", "add", "server.py"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+
+    (repo / "server.py").write_text(
+        '@mcp.tool()\ndef ping(host: str, timeout: int = 5) -> str:\n    """Ping."""\n    return host\n',
+        encoding="utf-8",
+    )
+
+    rep = compare_git_ref(repo, "HEAD")
+    assert rep.decision == "BLOCK"
+
+    out_json = tmp_path / "diff.json"
+    out_md = tmp_path / "diff.md"
+    res = runner.invoke(
+        app,
+        ["diff", "--git-base", "HEAD", "--repo", str(repo), "--json", str(out_json), "--markdown", str(out_md)],
+    )
+    assert res.exit_code == 1, res.output
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert payload["decision"] == "BLOCK"
+    assert payload["counts"]["block"] == 1
+    assert "param_added" in out_md.read_text(encoding="utf-8")
+
+    ok = runner.invoke(app, ["diff", "--git-base", "HEAD", "--repo", str(repo), "--fail-on", "off"])
+    assert ok.exit_code == 0

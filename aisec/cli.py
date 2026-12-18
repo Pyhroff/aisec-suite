@@ -593,5 +593,95 @@ def redteam(
         raise typer.Exit(code=1)
 
 
+@app.command("diff")
+def authority_diff(
+    base: Optional[pathlib.Path] = typer.Argument(None, help="Base repository directory."),
+    head: Optional[pathlib.Path] = typer.Argument(None, help="Head repository directory."),
+    git_base: Optional[str] = typer.Option(None, "--git-base", help="Compare a Git ref (e.g. origin/main) against --repo."),
+    repo: pathlib.Path = typer.Option(pathlib.Path("."), "--repo", help="Working tree path when using --git-base."),
+    include_tests: bool = typer.Option(False, "--include-tests", help="Also inspect tests/examples/fixtures."),
+    json_out: Optional[pathlib.Path] = typer.Option(None, "--json", help="Write full authority diff artifact (including info items) as JSON."),
+    markdown_out: Optional[pathlib.Path] = typer.Option(None, "--markdown", help="Write PR reviewer Markdown summary."),
+    fail_on: str = typer.Option("block", "--fail-on", help="Exit 1 threshold: block | warn | off."),
+) -> None:
+    """Compare MCP tool authority, agent memory instructions, and guardrails between base and head."""
+    from aisec.authority_diff import compare_git_ref, compare_trees
+
+    mode = fail_on.strip().lower()
+    if mode not in ("block", "warn", "off"):
+        raise typer.BadParameter("--fail-on must be block, warn, or off")
+    if git_base:
+        if base is not None or head is not None:
+            raise typer.BadParameter("BASE/HEAD directories cannot be combined with --git-base")
+        if not repo.is_dir():
+            raise typer.BadParameter(f"--repo directory does not exist: {repo}")
+        try:
+            report = compare_git_ref(repo, git_base, include_tests=include_tests)
+        except (ValueError, RuntimeError) as e:
+            raise typer.BadParameter(str(e)) from e
+    else:
+        if base is None or head is None:
+            raise typer.BadParameter("provide both BASE and HEAD directories, or pass --git-base <ref>")
+        if not base.is_dir() or not head.is_dir():
+            raise typer.BadParameter("both BASE and HEAD must be existing directories")
+        report = compare_trees(base, head, include_tests=include_tests)
+
+    if json_out:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(report.to_dict(), indent=2) + "\n", encoding="utf-8")
+    md_text = report.to_markdown()
+    if markdown_out:
+        markdown_out.parent.mkdir(parents=True, exist_ok=True)
+        markdown_out.write_text(md_text, encoding="utf-8")
+    elif os.environ.get("GITHUB_STEP_SUMMARY"):
+        with pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as fh:
+            fh.write(md_text)
+
+    typer.echo(
+        f"decision: {report.decision} | block={len(report.blocks)} warn={len(report.warns)} info={len(report.infos)}"
+    )
+    for c in (*report.blocks, *report.warns):
+        typer.echo(f"  [{c.verdict.upper():5}] [{c.change_id}] {c.file}:{c.line}  {c.category}  {c.message}")
+    if report.infos:
+        typer.echo(f"  ... {len(report.infos)} non-authority change(s) stored in artifact")
+
+    if mode == "block" and report.blocks:
+        raise typer.Exit(1)
+    if mode == "warn" and (report.blocks or report.warns):
+        raise typer.Exit(1)
+
+
+@app.command("playground")
+def playground(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind host for the local playground server."),
+    port: int = typer.Option(8765, "--port", min=0, max=65535, help="Port to listen on (0 selects an ephemeral port)."),
+    open_browser: bool = typer.Option(True, "--open/--no-open", help="Open the playground in the default browser."),
+    export_html: Optional[pathlib.Path] = typer.Option(None, "--export-html", help="Write the static HTML UI to a file and exit."),
+) -> None:
+    """Launch the interactive local web playground for scans, authority diffs, and controlled evals."""
+    import webbrowser
+
+    from aisec.playground import create_playground_server, render_playground_html
+
+    if export_html:
+        export_html.parent.mkdir(parents=True, exist_ok=True)
+        export_html.write_text(render_playground_html(), encoding="utf-8")
+        typer.echo(f"playground HTML written: {export_html}")
+        return
+
+    server = create_playground_server(host, port)
+    actual_port = server.server_address[1]
+    url = f"http://{host}:{actual_port}/"
+    typer.echo(f"aisec playground listening on {url} (Ctrl+C to stop)")
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        typer.echo("playground stopped")
+    finally:
+        server.server_close()
+
+
 if __name__ == "__main__":
     app()

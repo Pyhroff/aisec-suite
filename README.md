@@ -109,6 +109,8 @@ aisec scan .                                    # MCP + memory
 aisec scan . --rag ./docs                       # add RAG documents
 aisec scan . --reach annotate                   # add handler reachability evidence
 aisec scan . --sarif aisec.sarif --json findings.json --fail-on high
+aisec diff --git-base origin/main --fail-on block --markdown pr-diff.md   # change-in-authority PR diff gate
+aisec playground --port 8765                    # interactive local scan / diff / controlled-eval UI
 aisec modules                                   # list scanners and whether each is installed
 ```
 

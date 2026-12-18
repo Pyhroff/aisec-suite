@@ -77,29 +77,49 @@ def _py_tools(path: pathlib.Path) -> list[dict]:
             if dec.args and isinstance(dec.args[0], ast.Constant) and isinstance(dec.args[0].value, str):
                 name = dec.args[0].value
         props = {}
-        for a in fn.args.args + fn.args.kwonlyargs:
+        required: list[str] = []
+        n_pos_req = len(fn.args.args) - len(fn.args.defaults)
+        for idx, a in enumerate(fn.args.args):
             if a.arg in ("self", "cls", "ctx", "context"):
                 continue
             ann = ast.unparse(a.annotation) if a.annotation else ""
             if "Context" in ann:
                 continue
-            s: dict = {"type": "string"}
-            if ann.startswith("Literal["):
-                s["enum"] = ["?"]
-            elif re.search(r"\bint\b", ann):
-                s = {"type": "integer"}
-            elif re.search(r"\bfloat\b", ann):
-                s = {"type": "number"}
-            elif re.search(r"\bbool\b", ann):
-                s = {"type": "boolean"}
-            elif re.search(r"\b(list|List)\b", ann):
-                s = {"type": "array"}
-            elif re.search(r"\b(dict|Dict)\b", ann) or (ann and not re.search(r"\bstr\b", ann)):
-                s = {"type": "object"}
-            props[a.arg] = s
-        out.append(dict(name=name, description=desc, input_schema={"type": "object", "properties": props}, line=fn.lineno,
+            props[a.arg] = _py_param_schema(ann)
+            if idx < n_pos_req:
+                required.append(a.arg)
+        for a, kw_default in zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True):
+            if a.arg in ("self", "cls", "ctx", "context"):
+                continue
+            ann = ast.unparse(a.annotation) if a.annotation else ""
+            if "Context" in ann:
+                continue
+            props[a.arg] = _py_param_schema(ann)
+            if kw_default is None:
+                required.append(a.arg)
+        schema: dict[str, Any] = {"type": "object", "properties": props}
+        if required:
+            schema["required"] = required
+        out.append(dict(name=name, description=desc, input_schema=schema, line=fn.lineno,
                         lang="python", module_src=capped, handler=fn.name))
     return out
+
+
+def _py_param_schema(ann: str) -> dict[str, Any]:
+    s: dict[str, Any] = {"type": "string"}
+    if ann.startswith("Literal["):
+        s["enum"] = ["?"]
+    elif re.search(r"\bint\b", ann):
+        s = {"type": "integer"}
+    elif re.search(r"\bfloat\b", ann):
+        s = {"type": "number"}
+    elif re.search(r"\bbool\b", ann):
+        s = {"type": "boolean"}
+    elif re.search(r"\b(list|List)\b", ann):
+        s = {"type": "array"}
+    elif re.search(r"\b(dict|Dict)\b", ann) or (ann and not re.search(r"\bstr\b", ann)):
+        s = {"type": "object"}
+    return s
 
 
 # Bolt: Pre-compiled schema property regexes. Adding word boundary `\b` prevents catastrophic backtracking
@@ -114,12 +134,17 @@ _JSON_PROP = re.compile(r"\b(\w+)\s*:\s*\{\s*type\s*:\s*['\"](\w+)[\'\"]([^{}]*)
 _JSON_ATTRS = [(f, re.compile(rf"\b{f}\s*:")) for f in ("enum", "pattern", "format", "maxLength")]
 
 
-def _zod_props(block: str) -> dict:
+_ZOD_OPTIONAL = re.compile(r"\.(?:optional|nullable|nullish|default)\(")
+_JSON_REQUIRED = re.compile(r"\brequired\s*:\s*\[([^\]]*)\]")
+
+
+def _zod_props_and_required(block: str) -> tuple[dict, list[str]]:
     # Bolt: Fast substring pre-filter skips regex scan if no property assignment or 'z' character is present (~20x faster).
     # Checking "z" not in block safely handles multiline formatting like `prop: z\n .string()` without missing any zod schema.
     if ":" not in block or "z" not in block:
-        return {}
+        return {}, []
     props = {}
+    required: list[str] = []
     for m in _ZOD_PROP.finditer(block):
         key, kind, _arg, chain = m.groups()
         s: dict[str, Any] = {"type": _ZOD_KIND_TYPE.get(kind, "object")}
@@ -132,6 +157,13 @@ def _zod_props(block: str) -> dict:
         if _ZOD_FMT.search(chain):
             s["format"] = "?"
         props[key] = s
+        if not _ZOD_OPTIONAL.search(chain):
+            required.append(key)
+    return props, required
+
+
+def _zod_props(block: str) -> dict:
+    props, _ = _zod_props_and_required(block)
     return props
 
 
@@ -148,6 +180,22 @@ def _json_props(block: str) -> dict:
                 sc[f] = "?"
         props[k] = sc
     return props
+
+
+def _ts_input_schema(block: str) -> dict[str, Any]:
+    props, zod_req = _zod_props_and_required(block)
+    json_props = _json_props(block)
+    props.update({k: v for k, v in json_props.items() if k not in props})
+    req = list(zod_req)
+    rm = _JSON_REQUIRED.search(block)
+    if rm:
+        for item in re.findall(r"['\"`]([^'\"`]+)['\"`]", rm.group(1)):
+            if item not in req:
+                req.append(item)
+    schema: dict[str, Any] = {"type": "object", "properties": props}
+    if req:
+        schema["required"] = req
+    return schema
 
 
 def _collect_consts(text: str, consts: dict) -> None:
@@ -192,9 +240,7 @@ def _ts_tools(path: pathlib.Path, consts: dict) -> list[dict]:
                     desc = _lit(dd)
         if desc is None:
             continue
-        props = _zod_props(win)
-        props.update({k: v for k, v in _json_props(win).items() if k not in props})
-        out.append(dict(name=name, description=desc, input_schema={"type": "object", "properties": props}, line=t.count("\n", 0, m.start()) + 1,
+        out.append(dict(name=name, description=desc, input_schema=_ts_input_schema(win), line=t.count("\n", 0, m.start()) + 1,
                         lang="js", body=win, body_kind="callback", module_src=t[:_MAX_SRC]))
     out += _generic_tools(t, lambda pos: t.count("\n", 0, pos) + 1)
     return out
@@ -219,9 +265,7 @@ def _generic_tools(t: str, path_line_of) -> list[dict]:
             continue
         if not re.fullmatch(r"[A-Za-z0-9_.:/-]{2,80}", name):
             continue
-        props = _zod_props(after)
-        props.update({k: v for k, v in _json_props(after).items() if k not in props})
-        out.append(dict(name=name, description=_lit(dm), input_schema={"type": "object", "properties": props},
+        out.append(dict(name=name, description=_lit(dm), input_schema=_ts_input_schema(after),
                         line=path_line_of(dm.start()), lang="js", body=after, body_kind="schema", module_src=t[:_MAX_SRC]))
     return out
 

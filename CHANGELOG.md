@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- **Authority-change PR diff gate (`aisec diff`)** (`aisec/authority_diff.py`, `aisec/extract.py`): compares MCP tool schemas (added/removed tools and parameters, `required` flag flips, capability scope widening), agent memory files, and guardrail policies (`aisec-policy.json`, `guard.json`) across directories or `--git-base` refs, surfacing blocking/warning authority changes with stable SHA-256 IDs and keeping non-authority edits in JSON artifacts.
+- **Controlled legit-vs-malicious eval pack (`benchmarks/poison/controlled_eval.py`) & interactive playground (`aisec playground`)** (`aisec/controlled_eval.py`, `aisec/playground.py`): offline controlled benchmark (benign cross-tool routing, evidence boundaries, validation preconditions vs. override/concealment/exfiltration) and zero-dependency local web playground for live scans, authority diffs, and controlled evals.
+- **Behnoud evaluation fixes (`aisec/poison.py`, `aisec/adapters.py`, `aisec/summary.py`, `aisec/sarif.py`)**: separated benign cross-tool routing from overrides, narrowed concealment rules around validation preconditions, populated exact `evidence` and calibrated `confidence`, and mapped verbose/empty descriptions to `maintainability:` at `low` severity.
+
 ## 0.12.0
 - **Security fix: a scanned repository could run code through the scanner subprocesses.** `aisec scan --all`, `--only training|behavior|supply-chain` and `aisec training|behavior|supply-chain` started trainsentry, loopcheck and agent-install-guardrail as `python -m ...` from inside the scanned tree, so a planted `trainsentry/cli.py` or `typer.py` ran. Scanners now run from an empty temporary directory with absolute paths, and with `-P` on Python 3.11+.
 - **Security fix (`guard-mcp`): untrusted content arriving outside tool results did not arm the guard.** Results of `resources/read` and `prompts/get`, and server requests such as `sampling/createMessage`, now taint the session like a tool result; only `initialize`, `ping` and `tools/list` responses do not.
