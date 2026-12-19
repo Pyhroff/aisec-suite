@@ -9,10 +9,11 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from aisec import __version__
+from aisec import __version__, poison
 from aisec.adapters import scan_context_files, scan_manifest_files, scan_mcp_source
 from aisec.authority_diff import compare_trees
 from aisec.controlled_eval import run_controlled_eval
+from aisec.extract import extract_tools
 from aisec.model import SEVERITY_ORDER
 
 _MAX_BODY_BYTES = 1_048_576
@@ -65,6 +66,10 @@ def analyze_snippet(code: str, filename: str = "server.py", *, reach_mode: str =
         warnings: list[str] = []
         findings, n_tools = scan_mcp_source(root, include_tests=True, warnings=warnings, reach_mode=reach_mode, structural=True)
         findings = list(findings)
+        if any("mcpaudit not installed" in w for w in warnings):
+            tools = extract_tools(root, include_tests=True)
+            n_tools = len(tools)
+            findings += poison.findings_for(tools)
         findings += scan_manifest_files(root, warnings=warnings)
         findings += scan_context_files(root, warnings=warnings)
         findings.sort(key=lambda f: (-SEVERITY_ORDER[f.severity], f.file, f.line, f.scanner, f.rule))
