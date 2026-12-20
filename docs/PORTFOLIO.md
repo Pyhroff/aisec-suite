@@ -18,13 +18,13 @@ Every specialist should expose the same chain:
 |---|---|---|
 | Agent memory / context files | [memsentry](https://github.com/Pyhroff/memsentry) | published |
 | RAG source documents | [ragsentry](https://github.com/Pyhroff/ragsentry) (`pyhroff-ragsentry` on PyPI) | published |
-| Fine-tuning data poisoning | [trainsentry](https://github.com/Pyhroff/trainsentry) | public source, not on PyPI |
-| Agent loops / behavior | [loopcheck](https://github.com/Pyhroff/loopcheck) | public source, not on PyPI |
+| Fine-tuning data poisoning | trainsentry | private |
+| Agent loops / behavior | [loopcheck](https://github.com/Pyhroff/loopcheck) | published on PyPI (`loopcheck` v0.9.0) |
 | Agent install supply chain | agent-install-guardrail | private |
 | Package worms | wormsentry | private, early |
 | Formal checks of tool state machines | specprove-sec | private research prototype |
 | Weights, inference attestation, activation traces, stream side channels | weightspecter, attestinfer, circuitshield, tokenspecter | private research preview, synthetic fixtures only |
-| Attack-side testing of the detectors | [adversagen](https://github.com/Pyhroff/adversagen) | public source, research |
+| Attack-side testing of the detectors | adversagen | private research |
 
 ## Promotion rule
 

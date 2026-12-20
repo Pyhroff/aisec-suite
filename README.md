@@ -33,6 +33,8 @@ Across 135 real MCP servers I found **no tool poisoning in the wild**. Unconstra
 
 Full method, confidence intervals and the caveats (including that the held-out set has now been evaluated three times) are in [`docs/STUDY.md`](docs/STUDY.md).
 
+Try the structural detector in your browser with the **[Tool-Poisoning Detector Playground](https://pyhroff.github.io/playground/)**, or watch the **[34-second CLI walkthrough](https://pyhroff.github.io/aisec-walkthrough/)**.
+
 ## Quickstart: review a finding and compare against a baseline
 
 Use a new directory. Install the published release used in the
@@ -95,7 +97,7 @@ because the tool no longer declares a path parameter.
 | Agent memory / context files (`CLAUDE.md`, `.cursorrules`, ...) | `memsentry` | **Published** |
 | RAG source documents | `ragsentry` | **Published** |
 | Fine-tuning datasets | `trainsentry` | Private source; adapter included |
-| Agent traces | [`loopcheck`](https://github.com/Pyhroff/loopcheck) | Public source, not on PyPI; adapter included |
+| Agent traces | [`loopcheck`](https://github.com/Pyhroff/loopcheck) | **Published** (`pip install loopcheck`); adapter included |
 | Package installs, package worms | `agent-install-guardrail`, `wormsentry` | Private, adapters included |
 | Formal checks of tool state machines | `specprove-sec` | Private research prototype, adapter included |
 | Model weights, inference receipts, activation traces, streaming side channels | `weightspecter`, `attestinfer`, `circuitshield`, `tokenspecter` | Research preview, private, evaluated only on synthetic fixtures |
@@ -158,7 +160,21 @@ attacks stopped (v1 54.8%), 14.0% of ASB's 2,040 (v1 1.5%), and on AgentDojo 24 
 
 ## Reusable GitHub Action
 
-Use the bundled composite action to standardize the scanner in another workflow. The example pins the action itself to an immutable commit; update that SHA only when intentionally upgrading the action:
+Run the root composite action (`action.yml`) directly in CI against any MCP server repository:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+steps:
+  - uses: actions/checkout@v4
+  - uses: Pyhroff/aisec-suite@v0.12.0
+    with:
+      fail-on: high
+```
+
+Or use the bundled `.github/actions/aisec-scan` action pinned to an immutable commit SHA (recommended for stricter supply-chain reproducibility):
 
 ```yaml
 permissions:
@@ -181,6 +197,10 @@ steps:
 ```
 
 For maximum reproducibility in production, pin both the `aisec-suite` action reference and its GitHub Action dependencies to immutable commit SHAs. The bundled composite action validates its dependency-extra input before using it in a shell command.
+
+### External maintainer feedback
+
+Running `aisec-suite` against external community MCP servers (including `quantified-self-mcp`) surfaced high-severity structural-poisoning false positives on legitimate cross-tool routing hints and validation preconditions. That feedback drove three concrete changes after `0.12.0` (on `master` and listed under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md)): separating benign cross-tool routing from override cues, populating exact trigger `evidence` spans with calibrated confidence scores, and shipping `aisec diff` to review authority changes (added or removed tools, `required` flag flips, widened parameter scope) instead of noisy full-repo finding lists.
 
 ## Research-preview demos
 
@@ -240,15 +260,18 @@ CI runs the unit tests on Python 3.10-3.13 with in-memory fake scanners, plus an
 
 ## Upstream security work
 
-- **BerriAI/litellm**:
-  - [PR #47312](https://github.com/BerriAI/litellm/pull/47312) (open): scope /v1/mcp/access_groups to caller-accessible servers for non-admin callers
-  - [PR #47105](https://github.com/BerriAI/litellm/pull/47105) (open): authorization check on proxy endpoints when model lists are empty
+Merged upstream pull requests:
+
 - **PrefectHQ/fastmcp**:
-  - [PR #6063](https://github.com/PrefectHQ/fastmcp/pull/6063) (merged): wall-clock timeout and external callback limit in MontySandboxProvider and CodeMode
+  - [PR #6063](https://github.com/PrefectHQ/fastmcp/pull/6063) (merged): wall-clock timeout and external callback limit in `MontySandboxProvider` and `CodeMode`
+- **tobymao/sqlglot**:
+  - [PR #8780](https://github.com/tobymao/sqlglot/pull/8780) (merged): copy `DataType` AST nodes per cast during typed lambda rewriting
+- **BerriAI/litellm**:
+  - [PR #47091](https://github.com/BerriAI/litellm/pull/47091) (merged): normalize string `stop` values to `stop_sequences` across Cohere chat adapters
 
 ## Related projects
 
-`mcpaudit`, `memsentry`, `ragsentry` (published) · `adversagen` (attack-side research used to test the detectors) · `agent-security-ci` (CI wiring example). See [`docs/PORTFOLIO.md`](docs/PORTFOLIO.md).
+`mcpaudit`, `memsentry`, `ragsentry`, and [`loopcheck`](https://github.com/Pyhroff/loopcheck) (`pip install loopcheck`, zero-instrumentation agent-trace waste auditor) are published on PyPI. `adversagen` (attack-side fixture research) and `agent-security-ci` (CI wiring example) are private companion repos. See [`docs/PORTFOLIO.md`](docs/PORTFOLIO.md).
 
 ## License
 
