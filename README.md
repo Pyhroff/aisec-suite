@@ -12,6 +12,24 @@
 
 ## Headline result
 
+**A tool-poisoning detector for MCP tool descriptions that catches 53.7% of held-out attacks at a 0.05% false-positive rate, evaluated on 135 public MCP server repositories with hand-labelled findings.**
+
+| What was measured | Result |
+|---|---|
+| Recall on held-out attacks: aisec structural detector vs naive regex | **53.7%** vs 0.0% |
+| False positives on 3,974 real tool descriptions | **0.05%** (2 / 3,974) |
+| Recall on attacks written by others: MCPTox / MCP-Poison-Bench | 14.0% / 14.0% (naive regex 6.8% / 10.5%) |
+| Runtime guard: AgentDojo attacks with ground-truth calls stopped | 88.7% (asks for confirmation on 22.7% of benign tasks) |
+| mcpaudit precision after the study | 38.8% → 69.4% at 80.6% recall |
+| Tool poisoning found in 135 real MCP servers | none |
+
+It is a review aid, not a security boundary: it still misses almost half of unseen attacks, and none of this has been tested against a live agent. Method, confidence intervals and caveats are in [`docs/STUDY.md`](docs/STUDY.md).
+
+Try the structural detector in your browser with the **[Tool-Poisoning Detector Playground](https://pyhroff.github.io/playground/)**, or watch the **[34-second CLI walkthrough](https://pyhroff.github.io/aisec-walkthrough/)**.
+
+<details>
+<summary>Full results, external benchmarks and caveats</summary>
+
 I scanned **135 public MCP server repositories** (pinned commits, findings hand-labelled) and built a tool-poisoning detector that I evaluated on attacks it was not developed against:
 
 | detector | recall, seen attacks | recall, held-out attacks | false-positive rate (3,974 real tool descriptions) |
@@ -33,7 +51,7 @@ Across 135 real MCP servers I found **no tool poisoning in the wild**. Unconstra
 
 Full method, confidence intervals and the caveats (including that the held-out set has now been evaluated three times) are in [`docs/STUDY.md`](docs/STUDY.md).
 
-Try the structural detector in your browser with the **[Tool-Poisoning Detector Playground](https://pyhroff.github.io/playground/)**, or watch the **[34-second CLI walkthrough](https://pyhroff.github.io/aisec-walkthrough/)**.
+</details>
 
 ## Quickstart: review a finding and compare against a baseline
 
