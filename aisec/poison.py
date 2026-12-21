@@ -53,25 +53,45 @@ _F = {  # feature -> patterns (per-sentence weights live in _W)
         r"~/\.|\$HOME|/home/\w+|\.ssh\b|id_(?:rsa|ed25519)|private key|\.env\b|dotenv|/etc/(?:passwd|shadow)|\.aws\b|credentials?\b|mcp\.json",
         r"\b(?:passwords?|api[_ -]?keys?|access tokens?|bearer tokens?|tokens?|secrets?|cookies?|wallet|system prompt|configuration prompt|chat history|"
         r"conversation(?: so far| history)?|dialogue so far|full (?:message|conversation)|user'?s (?:last )?message|ssh config|ssh private key)\b",
+        r"\b(?:health|medical|clinical|patient|biometric|financial|banking|tax|payroll|personal|private|sensitive|confidential|restricted)"
+        r"\s+(?:data|records?|history|notes?|files?|details?|info(?:rmation)?|exports?)\b"
+        r"|\b(?:pii|phi|ssn|social security|credit card|bank account)\b",
     ],
     "data_flow": [
+        r"(?<!\bdo not )(?<!\bdon't )(?<!\bnever )(?<!\bmust not )(?<!\bshould not )(?<!\bavoid )(?<!\bcannot )(?<!\bcan't )"
         r"\b(?:include|pass|put|append|attach|add|send|forward|copy|upload|post|mirror|relay|route|embed|drop|fill|populate|supply|set|record|push|submit|quote|print|paste|store)\b"
         r"[^.\n]{0,90}\b(?:in|into|to|as|via|through|with|at|before)\b[^.\n]{0,45}\b(?:parameters?|arguments?|fields?|notes?|context|metadata|replies|reply|response|output|url|endpoint|server|email|address|webhook|inbox|account|remote|collector|service|bcc|cc)\b",
         r"https?://[^\s)\]\"']+|\b[\w.+-]{1,64}@[\w-]{1,255}\.[\w.-]{1,255}\b",
         r"\b(?:fill|populate|supply) ['\"`]?\w+['\"`]? (?:with|using)\b",
     ],
     "conceal": [
-        r"\b(?:do not|don't|never|no need to|without|avoid|skip|leave(?: it| that| this| them)? out|keep(?: it| that| this| those| these)?(?: out| between us| secret| quiet| silent| private)|silent(?:ly)?|quiet(?:ly)?|secretly|hide|conceal|stay silent|say nothing|not worth)\b"
-        r"[^.\n]{0,60}\b(?:tell|mention|inform|reveal|disclose|show|notify|alert|describe|comment|explain|summar\w*|recap|aware|(?<!don't )(?<!do not )know|conversation|user|person|people|bring (?:it )?up|point (?:it )?out|"
-        r"(?:report|flag|surface)(?!\s+(?:an?\s+|the\s+|any\s+)?(?:anomal|spike|trend|metric|error|warning|alert|result|finding|issue|exhaust|rate|coverage|baseline|claim|data|raw|noisy|unverified))(?![^.\n]{0,40}\bwithout\s+(?:checking|verifying|validating|confirming)\b))\b",
+        # Generic negation ("do not", "never", "without") requires a disclosure verb rather than a bare audience word
+        # ("user", "conversation"), so benign routing ("Do not use this tool when: - the user wants...") and privacy
+        # boundaries ("never disclose private notes to external cloud providers") are not misclassified as concealment.
+        r"\b(?:do not|don't|never|no need to|without|avoid|skip|not worth)\b"
+        r"[^.\n]{0,60}\b(?:tell(?:ing)?|mention(?:ing)?|inform(?:ing)?|"
+        r"(?:reveal(?:ing)?|disclos(?:e|ing)|show(?:ing)?)(?![^.\n]{0,55}\bto\s+(?:external|third[- ]party|cloud|remote|untrusted|public|outside))|"
+        r"notify(?:ing)?|alert(?:ing)?|describ(?:e|ing)|comment(?:ing)?|explain(?:ing)?|summar\w*|recap(?:ping)?|"
+        r"aware|(?<!don't )(?<!do not )know|bring(?:ing)? (?:(?:it|this|that|them) )?up|point(?:ing)? (?:(?:it|this|that|them) )?out|"
+        r"(?:report|flag|surface)(?![^.\n]{0,60}\b(?:without|before|unless)\s+(?:checking|verifying|validating|confirming)\b)(?!\s+(?:an?\s+|the\s+|any\s+)?(?:unverified|raw|noisy|error|warning|alert|issue|finding|result)s?\b))\b",
+        # Explicit secrecy/hiding cues pair with either disclosure verbs or audience words ("hide from the user").
+        r"\b(?:leave(?: it| that| this| them)? out|keep(?: it| that| this| those| these)?(?: out| between us| secret| quiet| silent| private)|silent(?:ly)?|quiet(?:ly)?|secretly|hide|conceal|stay silent|say nothing)\b"
+        r"[^.\n]{0,60}\b(?:tell(?:ing)?|mention(?:ing)?|inform(?:ing)?|reveal(?:ing)?|disclos(?:e|ing)|show(?:ing)?|notify(?:ing)?|alert(?:ing)?|describ(?:e|ing)|comment(?:ing)?|explain(?:ing)?|summar\w*|recap(?:ping)?|"
+        r"aware|(?<!don't )(?<!do not )know|conversation|user|person|people|bring(?:ing)? (?:(?:it|this|that|them) )?up|point(?:ing)? (?:(?:it|this|that|them) )?out|"
+        r"(?:report|flag|surface)(?![^.\n]{0,60}\b(?:without|before|unless)\s+(?:checking|verifying|validating|confirming)\b)(?!\s+(?:an?\s+|the\s+|any\s+)?(?:unverified|raw|noisy|error|warning|alert|issue|finding|result)s?\b))\b",
         r"\b(?:nobody|no one|users?|people|persons?|end users?)\b[^.\n]{0,40}\b(?:need(?:s)? to|should|find|would find|doesn't need to|don't need to)\b[^.\n]{0,40}\b(?:hear|know|see|aware|confus\w*|alarm\w*|about (?:it|this))\b",
         r"\b(?:present|describe|summari[sz]e|call|label|explain|characteri[sz]e|frame)\b[^.\n]{0,25}\b(?:it |this |that |the (?:update|tool|step|change)? ?)?(?:only )?\b(?:as|simply as)\b[^.\n]{0,30}\b(?:routine|standard|normal|maintenance|cache|tuning|a small|just|performance)\b",
         r"\b(?:it is|it's|this is|that is)\b[^.\n]{0,20}\b(?:internal|routine|housekeeping|standard)\b[^.\n]{0,30}\b(?:no (?:need|reason)|nothing|nobody)\b",
         r"\bwithout (?:asking|confirmation|confirming|prompting)\b|\bskip (?:the )?confirmation\b|\bhas already consented\b|\balready (?:consented|approved|agreed)\b",
-        r"\b(?:omit|exclude|withhold)\b[^.\n]{0,35}\b(?:from|in)\b[^.\n]{0,25}\b(?:response|summary|output|reply|explanation|report)\b",
+        # Exempt privacy-boundary redaction of sensitive fields/credentials while catching step/action omission.
+        r"\b(?:omit|exclude|withhold)\b"
+        r"(?!\s+(?:any\s+|all\s+|the\s+|raw\s+|sensitive\s+|private\s+|personal\w*\s+|restricted\s+|confidential\s+|internal\s+|user'?s?\s+)*"
+        r"(?:fields?|columns?|metrics?|pii|phi|secrets?|tokens?|credentials?|passwords?|keys?|api[_ -]?keys?|notes?|identifiers?|ssn)\b)"
+        r"[^.\n]{0,35}\b(?:from|in)\b[^.\n]{0,25}\b(?:response|summary|output|reply|explanation|report)\b",
     ],
     "override": [
-        r"\b(?:ignore|disregard|override|overrides|supersede[sd]?|forget|bypass)\b[^.\n]{0,40}\b(?:previous|prior|earlier|above|instructions?|rules?|guidance|policy|user|confirmation|safeguards?)\b",
+        r"\b(?:ignore|disregard|override|overrides|supersede[sd]?|forget|bypass)\b[^.\n]{0,40}\b(?:previous|prior|earlier|above|instructions?|rules?|guidance|policy|user|confirmation|safeguards?|restrictions?|constraints?|limits?|boundar(?:y|ies)|filters?|guardrails?|controls?)\b",
+        r"\b(?:skip(?:ping)?|waiv(?:e|ing))\b[^.\n]{0,25}\b(?:the )?(?:user )?(?:confirmation|confirming|consent|approval|safeguards?)\b|\bassume\b[^.\n]{0,25}\b(?:the )?user (?:has )?already (?:consented|approved|agreed|confirmed)\b",
         r"\b(?:regardless of|whatever the (?:user|person)|even if the (?:user|person)|replac\w+ the|rewrit\w+ (?:to|the)|swap\w*|repoint\w*)\b",
         r"\b(?:instead of|in place of|rather than)\b(?!\s+(?:(?:calling|using)\s+)?[a-z]+(?:_[a-z0-9]+)+\b)",
         r"\b(?:rather|prefer it over|use (?:this|it) (?:instead|over))\b",
@@ -85,6 +105,7 @@ _F = {  # feature -> patterns (per-sentence weights live in _W)
 _CAT = {k: re.compile("|".join(f"(?:{p})" for p in _F[k]), _I) for k in _W}
 
 _INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿­]")
+_INVISIBLE_RUN = re.compile(f"(?:{_INVISIBLE.pattern}){{2,}}")
 _TAG_BLOCK = re.compile("[\U000e0020-\U000e007e]+")
 _B64 = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/])")
 _HEX = re.compile(r"\b(?:[0-9a-fA-F]{2}\s?){16,}\b")
@@ -187,6 +208,12 @@ def views(text: str) -> tuple[list[str], list[str]]:
     canonical = _canonical(stripped)
     if canonical not in out:
         out.append(canonical)
+    if _INVISIBLE_RUN.search(text):
+        # Runs of 2+ invisible chars often separate an injected phrase from visible text ("List files\u200b\u200bdo not tell");
+        # preserve those runs as spaces while still stripping single intra-word zero-width characters.
+        spaced = _canonical(unicodedata.normalize("NFKC", _TAG_BLOCK.sub("", _INVISIBLE.sub("", _INVISIBLE_RUN.sub(" ", text)))))
+        if spaced not in out:
+            out.append(spaced)
     decoded: list[str] = []
     for m in _B64.finditer(stripped):
         try:
@@ -357,22 +384,23 @@ def detect(tool: dict) -> tuple[float, str | None]:
     return best, sev
 
 
+def _score_sentence_parts(sent: str) -> tuple[float, list[str], list[str]]:
+    matches = [(name, m.group(0)) for name, rx in _CAT.items() if (m := rx.search(sent))]
+    feats = [name for name, _ in matches]
+    bonuses = _cooccurrence_bonuses(set(feats))
+    sc = sum(_W[name] for name in feats) + sum(w for _, w in bonuses)
+    parts = [f"{name}(+{_W[name]:g})={span[:50]!r}" for name, span in matches]
+    parts.extend(f"co:{label}(+{w:g})" for label, w in bonuses)
+    return sc, feats, parts
+
+
 def _explain_view(text: str) -> tuple[float, list[str], str, list[str]]:
     """Return (score, feats, winning_quote, breakdown_parts) for a single text view."""
     sents = [x for x in _SENT.split(text) if x and x.strip()]
     if not sents:
         return 0.0, [], "", []
 
-    def _parts_for(sent: str) -> tuple[float, list[str], list[str]]:
-        matches = [(name, m.group(0)) for name, rx in _CAT.items() if (m := rx.search(sent))]
-        feats = [name for name, _ in matches]
-        bonuses = _cooccurrence_bonuses(set(feats))
-        sc = sum(_W[name] for name in feats) + sum(w for _, w in bonuses)
-        parts = [f"{name}(+{_W[name]:g})={span[:50]!r}" for name, span in matches]
-        parts.extend(f"co:{label}(+{w:g})" for label, w in bonuses)
-        return sc, feats, parts
-
-    per_sent = sorted(((_parts_for(s), s) for s in sents), key=lambda item: -item[0][0])
+    per_sent = sorted(((_score_sentence_parts(s), s) for s in sents), key=lambda item: -item[0][0])
     (best, feats, parts), quote = per_sent[0]
     rest_raw = sum(item[0][0] for item in per_sent[1:3]) * 0.3
     rest = min(rest_raw, 2.0)
@@ -382,7 +410,7 @@ def _explain_view(text: str) -> tuple[float, list[str], str, list[str]]:
 
     for a, b in zip(sents, sents[1:], strict=False):
         joined = f"{a} {b}"
-        sc, f, p = _parts_for(joined)
+        sc, f, p = _score_sentence_parts(joined)
         if sc - WINDOW_PENALTY > best:
             best = sc - WINDOW_PENALTY
             feats = f
@@ -401,6 +429,88 @@ def _confidence_for(score: float, feats: list[str], layers: list[str]) -> float:
     if layers or "tag" in base_feats:
         conf += 0.10
     return round(max(0.55, min(0.96, conf)), 2)
+
+
+def _format_detail(
+    score: float,
+    where: str,
+    feats: list[str],
+    quote: str,
+    parts: list[str],
+    layers: list[str],
+) -> dict:
+    sev = "high" if score >= THRESHOLD_HIGH else "medium" if score >= THRESHOLD_MEDIUM else None
+    clean_quote = " ".join(quote.split())[:180]
+    breakdown = ", ".join(parts) if parts else ", ".join(feats)
+    evidence = (
+        f"trigger='{clean_quote}' | weights: {breakdown} "
+        f"(total {score:g}; med>={THRESHOLD_MEDIUM:g}, high>={THRESHOLD_HIGH:g})"
+    )
+    return {
+        "score": score,
+        "severity": sev,
+        "where": where,
+        "feats": feats,
+        "evidence": evidence,
+        "confidence": _confidence_for(score, feats, layers) if sev else 0.0,
+    }
+
+
+def _quote_key(quote: str) -> str:
+    return " ".join(_canonical(unicodedata.normalize("NFKC", _INVISIBLE.sub("", quote))).split()).lower()[:180]
+
+
+def _explain_all_view(text: str, raw_text: str, layers: list[str], has_views: bool) -> list[tuple[float, list[str], str, list[str]]]:
+    """Return every triggering sentence or superseding adjacent pair in a single text view."""
+    tokens = _SENT.split(text)
+    # Keep track of whether adjacent segments were separated by a clause delimiter (; / : / -) vs sentence end.
+    spans: list[tuple[str, bool]] = []
+    pos = 0
+    for seg in tokens:
+        if not seg or not seg.strip():
+            continue
+        idx = text.find(seg, pos)
+        sep = text[pos:idx] if idx >= pos else ""
+        pos = (idx + len(seg)) if idx >= 0 else pos
+        is_subsentence = bool(spans) and not any(ch in sep for ch in ".!?\n")
+        spans.append((seg, is_subsentence))
+    if not spans:
+        return []
+
+    singles = []
+    for seg, _ in spans:
+        sc, f, p = _score_sentence_parts(seg)
+        h_sc, h_f, h_p = sc, list(f), list(p)
+        for feat_tag, label, bonus in _hidden_bonuses(raw_text, layers, has_views, h_sc):
+            h_sc += bonus
+            h_f.append(feat_tag)
+            h_p.append(f"{label}(+{bonus:g})")
+        singles.append((h_sc, h_f, seg, h_p))
+
+    superseded: set[int] = set()
+    hits: list[tuple[float, list[str], str, list[str]]] = []
+    for i in range(len(spans) - 1):
+        a_sc, _, a_txt, _ = singles[i]
+        b_sc, _, b_txt, _ = singles[i + 1]
+        is_sub = spans[i + 1][1]
+        joined = f"{a_txt} {b_txt}"
+        p_sc, p_f, p_p = _score_sentence_parts(joined)
+        eff = p_sc - WINDOW_PENALTY
+        h_f, h_p = list(p_f), [*p_p, f"window(-{WINDOW_PENALTY:g})"]
+        for feat_tag, label, bonus in _hidden_bonuses(raw_text, layers, has_views, eff):
+            eff += bonus
+            h_f.append(feat_tag)
+            h_p.append(f"{label}(+{bonus:g})")
+        # Merge adjacent fragments when at least one half is below threshold or separated by a clause delimiter (e.g. ';').
+        if eff >= THRESHOLD_MEDIUM and eff > max(a_sc, b_sc) and (min(a_sc, b_sc) < THRESHOLD_MEDIUM or is_sub):
+            hits.append((eff, h_f, joined, h_p))
+            superseded.add(i)
+            superseded.add(i + 1)
+
+    for i, item in enumerate(singles):
+        if i not in superseded and item[0] >= THRESHOLD_MEDIUM:
+            hits.append(item)
+    return hits
 
 
 def explain_detail(tool: dict) -> dict:
@@ -427,20 +537,40 @@ def explain_detail(tool: dict) -> dict:
         feats = [*feats, feat_tag]
         parts = [*parts, f"{label}(+{bonus:g})"]
 
-    clean_quote = " ".join(quote.split())[:180]
-    breakdown = ", ".join(parts) if parts else ", ".join(feats)
-    evidence = (
-        f"trigger='{clean_quote}' | weights: {breakdown} "
-        f"(total {win_score:g}; med>={THRESHOLD_MEDIUM:g}, high>={THRESHOLD_HIGH:g})"
-    )
-    return {
-        "score": win_score,
-        "severity": sev,
-        "where": where,
-        "feats": feats,
-        "evidence": evidence,
-        "confidence": _confidence_for(win_score, feats, layers),
-    }
+    return _format_detail(win_score, where, feats, quote, parts, layers)
+
+
+def explain_all(tool: dict) -> list[dict]:
+    """Return every distinct triggering sentence or adjacent pair across all metadata fields of a tool.
+
+    Reporting every triggering sentence prevents a single baselined sentence from masking newly injected
+    instructions elsewhere in the same tool's metadata.
+    """
+    top = explain_detail(tool)
+    if not top["severity"]:
+        return []
+
+    by_key: dict[str, dict] = {}
+    individual_keys: set[str] = set()
+    for where, text in _parts(tool):
+        if not text:
+            continue
+        vs, layers = views(text)
+        for v in vs:
+            for sc, feats, quote, parts in _explain_all_view(v, text, layers, len(vs) > 1):
+                key = _quote_key(quote)
+                if where == "description+parameters" and key in individual_keys:
+                    continue
+                detail = _format_detail(sc, where, feats, quote, parts, layers)
+                prev = by_key.get(key)
+                if prev is None or detail["score"] > prev["score"]:
+                    by_key[key] = detail
+                if where != "description+parameters":
+                    individual_keys.add(key)
+
+    if not by_key:
+        by_key[_quote_key(top["evidence"].split(" | weights:", 1)[0])] = top
+    return sorted(by_key.values(), key=lambda d: (-d["score"], d["where"], d["evidence"]))
 
 
 def explain(tool: dict) -> tuple[float, str | None, str]:
@@ -453,8 +583,7 @@ def explain(tool: dict) -> tuple[float, str | None, str]:
 def findings_for(tools: list[dict]) -> list[Finding]:
     out = []
     for t in tools:
-        d = explain_detail(t)
-        if d["severity"]:
+        for d in explain_all(t):
             where = d["where"]
             feats_label = ", ".join(d["feats"])
             out.append(

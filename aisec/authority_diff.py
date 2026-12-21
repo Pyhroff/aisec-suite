@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import difflib
 import hashlib
 import io
 import json
@@ -262,14 +263,82 @@ def _collect_guardrail_files(root: pathlib.Path) -> dict[str, tuple[str, dict[st
     return out
 
 
-def _poison_level(tool: dict[str, Any]) -> int:
+def _trigger_key(evidence: str) -> str:
+    head = evidence.split(" | weights:", 1)[0]
+    return " ".join(head.split()).lower()
+
+
+def _added_text(base_text: str, head_text: str) -> str:
+    """Return sentences/lines inserted or modified between base_text and head_text."""
+    if not head_text or head_text.strip() == base_text.strip():
+        return ""
+    if not base_text.strip():
+        return head_text
+    from aisec import poison
+
+    def _units(txt: str) -> list[str]:
+        parts = [s.strip() for s in poison._SENT.split(txt) if s and s.strip()]
+        return parts or ([txt.strip()] if txt.strip() else [])
+
+    b_units, h_units = _units(base_text), _units(head_text)
+    sm = difflib.SequenceMatcher(None, b_units, h_units)
+    added: list[str] = []
+    for tag, _i1, _i2, j1, j2 in sm.get_opcodes():
+        if tag in ("insert", "replace"):
+            added.extend(h_units[j1:j2])
+    return ". ".join(u.rstrip(".") for u in added) + ("." if added else "")
+
+
+def _new_metadata_poison_hits(bt: dict[str, Any], ht: dict[str, Any]) -> list[dict[str, Any]]:
+    """Detect newly introduced poisoning instructions on an edited tool via per-sentence diff + added-text scan."""
     try:
         from aisec import poison
-
-        hits = poison.findings_for([tool])
-        return max((SEVERITY_ORDER.get(h.severity, 0) for h in hits), default=-1)
     except Exception:
-        return -1
+        return []
+
+    base_keys = {_trigger_key(d["evidence"]) for d in poison.explain_all(bt)}
+    seen: dict[str, dict[str, Any]] = {}
+
+    for d in poison.explain_all(ht):
+        key = _trigger_key(d["evidence"])
+        if key not in base_keys:
+            prev = seen.get(key)
+            if prev is None or d["score"] > prev["score"]:
+                seen[key] = d
+
+    # Also score the newly added description and parameter metadata directly, even when existing text dominates.
+    added_desc = _added_text(str(bt.get("description", "")), str(ht.get("description", "")))
+    b_props = _as_dict(_as_dict(bt.get("input_schema")).get("properties"))
+    h_props = _as_dict(_as_dict(ht.get("input_schema")).get("properties"))
+    added_props: dict[str, Any] = {}
+    for pname, hspec in h_props.items():
+        if not isinstance(hspec, dict):
+            continue
+        bspec = _as_dict(b_props.get(pname))
+        pspec: dict[str, Any] = {}
+        for fld in ("description", "title", "default", "const", "example"):
+            hval = hspec.get(fld)
+            if isinstance(hval, str):
+                bval_raw = bspec.get(fld)
+                bval = bval_raw if isinstance(bval_raw, str) else ""
+                diff_txt = _added_text(bval, hval)
+                if diff_txt:
+                    pspec[fld] = diff_txt
+        if pspec:
+            added_props[pname] = pspec
+
+    if added_desc or added_props:
+        added_tool = {
+            "name": ht.get("name", ""),
+            "description": added_desc,
+            "input_schema": {"type": "object", "properties": added_props},
+        }
+        for d in poison.explain_all(added_tool):
+            key = _trigger_key(d["evidence"])
+            if key not in base_keys and key not in seen:
+                seen[key] = d
+
+    return sorted(seen.values(), key=lambda d: (-d["score"], d["where"], d["evidence"]))
 
 
 def _as_dict(val: Any) -> dict[str, Any]:
@@ -307,6 +376,23 @@ def _diff_tools(base_root: pathlib.Path, head_root: pathlib.Path, include_tests:
                 evidence="capabilities=" + (", ".join(caps) if caps else "none"),
             )
         )
+        for d in _new_metadata_poison_hits({"name": name, "description": "", "input_schema": {}}, t):
+            verdict = "block" if d["severity"] == "high" else "warn"
+            trig_hash = hashlib.sha256(_trigger_key(d["evidence"]).encode("utf-8")).hexdigest()[:12]
+            where = d["where"] or "description"
+            changes.append(
+                AuthorityChange(
+                    verdict=verdict,
+                    category="metadata_poisoning",
+                    surface="mcp",
+                    subject=f"{name}.{where}",
+                    detail_key=f"{name}:{where}:{trig_hash}",
+                    message=f"Suspicious metadata instruction on new tool `{name}` ({where}, {d['severity']})",
+                    file=str(t.get("file", ".")),
+                    line=int(t.get("line", 1)),
+                    evidence=d["evidence"],
+                )
+            )
 
     for name in sorted(set(base_tools) - set(head_tools)):
         t = base_tools[name]
@@ -411,21 +497,25 @@ def _diff_tools(base_root: pathlib.Path, head_root: pathlib.Path, include_tests:
                 )
             )
 
-        b_poison, h_poison = _poison_level(bt), _poison_level(ht)
-        if h_poison > b_poison and h_poison >= 1:
-            changes.append(
-                AuthorityChange(
-                    verdict="warn",
-                    category="schema_changed",
-                    surface="mcp",
-                    subject=name,
-                    detail_key=f"{name}:poison_escalation:{h_poison}",
-                    message=f"Metadata risk elevated on existing tool `{name}`",
-                    file=h_file,
-                    line=h_line,
-                    evidence=f"severity_rank {b_poison} -> {h_poison}",
+        new_poison = _new_metadata_poison_hits(bt, ht)
+        if new_poison:
+            for d in new_poison:
+                verdict = "block" if d["severity"] == "high" else "warn"
+                trig_hash = hashlib.sha256(_trigger_key(d["evidence"]).encode("utf-8")).hexdigest()[:12]
+                where = d["where"] or "description"
+                changes.append(
+                    AuthorityChange(
+                        verdict=verdict,
+                        category="metadata_poisoning",
+                        surface="mcp",
+                        subject=f"{name}.{where}",
+                        detail_key=f"{name}:{where}:{trig_hash}",
+                        message=f"Suspicious metadata instruction added to `{name}` ({where}, {d['severity']})",
+                        file=h_file,
+                        line=h_line,
+                        evidence=d["evidence"],
+                    )
                 )
-            )
         elif bt.get("description", "").strip() != ht.get("description", "").strip() and not widened:
             changes.append(
                 AuthorityChange(

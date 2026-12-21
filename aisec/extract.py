@@ -79,23 +79,28 @@ def _py_tools(path: pathlib.Path) -> list[dict]:
         props = {}
         required: list[str] = []
         n_pos_req = len(fn.args.args) - len(fn.args.defaults)
-        for idx, a in enumerate(fn.args.args):
+        pos_defaults: list[ast.expr | None] = [None] * n_pos_req + list(fn.args.defaults)
+        for a, default_expr in zip(fn.args.args, pos_defaults, strict=True):
             if a.arg in ("self", "cls", "ctx", "context"):
                 continue
-            ann = ast.unparse(a.annotation) if a.annotation else ""
-            if "Context" in ann:
+            ann_str = ast.unparse(a.annotation) if a.annotation else ""
+            if "Context" in ann_str:
                 continue
-            props[a.arg] = _py_param_schema(ann)
-            if idx < n_pos_req:
+            prop_schema, field_req = _py_param_schema_from_ast(a.annotation, default_expr)
+            props[a.arg] = prop_schema
+            is_req = field_req if field_req is not None else (default_expr is None)
+            if is_req:
                 required.append(a.arg)
         for a, kw_default in zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True):
             if a.arg in ("self", "cls", "ctx", "context"):
                 continue
-            ann = ast.unparse(a.annotation) if a.annotation else ""
-            if "Context" in ann:
+            ann_str = ast.unparse(a.annotation) if a.annotation else ""
+            if "Context" in ann_str:
                 continue
-            props[a.arg] = _py_param_schema(ann)
-            if kw_default is None:
+            prop_schema, field_req = _py_param_schema_from_ast(a.annotation, kw_default)
+            props[a.arg] = prop_schema
+            is_req = field_req if field_req is not None else (kw_default is None)
+            if is_req:
                 required.append(a.arg)
         schema: dict[str, Any] = {"type": "object", "properties": props}
         if required:
@@ -103,6 +108,82 @@ def _py_tools(path: pathlib.Path) -> list[dict]:
         out.append(dict(name=name, description=desc, input_schema=schema, line=fn.lineno,
                         lang="python", module_src=capped, handler=fn.name))
     return out
+
+
+def _is_field_call(node: ast.AST | None) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    fn = node.func
+    return (isinstance(fn, ast.Name) and fn.id == "Field") or (isinstance(fn, ast.Attribute) and fn.attr == "Field")
+
+
+def _extract_field_call(call: ast.Call) -> tuple[dict[str, Any], bool]:
+    """Extract string metadata from a Pydantic/FastMCP Field(...) call and whether it declares a required param."""
+    meta: dict[str, Any] = {}
+    has_default = False
+    if call.args:
+        first = call.args[0]
+        if not (isinstance(first, ast.Constant) and first.value is Ellipsis):
+            has_default = True
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                meta["default"] = first.value
+    for kw in call.keywords:
+        if kw.arg == "default":
+            if not (isinstance(kw.value, ast.Constant) and kw.value.value is Ellipsis):
+                has_default = True
+                if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    meta["default"] = kw.value.value
+        elif kw.arg == "default_factory":
+            has_default = True
+        elif kw.arg in ("description", "title", "const"):
+            if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                meta[kw.arg] = kw.value.value
+        elif kw.arg == "examples" and isinstance(kw.value, (ast.List, ast.Tuple)):
+            str_examples = [
+                el.value for el in kw.value.elts if isinstance(el, ast.Constant) and isinstance(el.value, str)
+            ]
+            if str_examples:
+                meta["example"] = " ".join(str_examples)
+    return meta, not has_default
+
+
+def _py_param_schema_from_ast(
+    annotation: ast.expr | None, default_expr: ast.expr | None
+) -> tuple[dict[str, Any], bool | None]:
+    """Build parameter schema from Python AST annotation + default, capturing Field(...) and Annotated metadata."""
+    base_ann = annotation
+    meta: dict[str, Any] = {}
+    field_required: bool | None = None
+
+    if isinstance(annotation, ast.Subscript):
+        val = annotation.value
+        is_annotated = (isinstance(val, ast.Name) and val.id == "Annotated") or (
+            isinstance(val, ast.Attribute) and val.attr == "Annotated"
+        )
+        if is_annotated and isinstance(annotation.slice, ast.Tuple) and annotation.slice.elts:
+            base_ann = annotation.slice.elts[0]
+            for extra in annotation.slice.elts[1:]:
+                if isinstance(extra, ast.Call) and _is_field_call(extra):
+                    fmeta, _ = _extract_field_call(extra)
+                    meta.update(fmeta)
+                elif isinstance(extra, ast.Constant) and isinstance(extra.value, str):
+                    meta.setdefault("description", extra.value)
+
+    if isinstance(default_expr, ast.Call) and _is_field_call(default_expr):
+        fmeta, is_req = _extract_field_call(default_expr)
+        meta.update(fmeta)
+        field_required = is_req
+
+    ann_str = ast.unparse(base_ann) if base_ann else ""
+    schema = _py_param_schema(ann_str)
+    # Populate concrete string literals for Literal[...] so poison checks see enum payloads too.
+    if isinstance(base_ann, ast.Subscript) and ann_str.startswith("Literal["):
+        elts = base_ann.slice.elts if isinstance(base_ann.slice, ast.Tuple) else [base_ann.slice]
+        lits = [el.value for el in elts if isinstance(el, ast.Constant) and isinstance(el.value, str)]
+        if lits:
+            schema["enum"] = lits
+    schema.update(meta)
+    return schema, field_required
 
 
 def _py_param_schema(ann: str) -> dict[str, Any]:
@@ -124,18 +205,57 @@ def _py_param_schema(ann: str) -> dict[str, Any]:
 
 # Bolt: Pre-compiled schema property regexes. Adding word boundary `\b` prevents catastrophic backtracking
 # across long identifiers or strings (e.g. padded descriptions) where \w+ would otherwise backtrack character-by-character.
-_ZOD_PROP = re.compile(r"\b(\w+)\s*:\s*(?:z|zod)\s*\.\s*(string|number|boolean|enum|array|object|any|union|record)\s*\(([^)]*)\)([^,\n]*(?:\n\s*\.[^,\n]*)*)")
+_ZOD_PROP_HEAD = re.compile(
+    r"\b(\w+)\s*:\s*(?:z|zod)\s*\.\s*(string|number|boolean|enum|array|object|any|union|record)\s*\(([^)]*)\)"
+)
 _ZOD_VAL = re.compile(r"\.(?:regex|startsWith|endsWith|includes)\(")
 _ZOD_LEN = re.compile(r"\.(?:max|length)\(")
 _ZOD_FMT = re.compile(r"\.(?:url|email|uuid|datetime)\(")
+_ZOD_DESCRIBE = re.compile(r"\.describe\s*\(\s*" + _STR + r"\s*\)")
 _ZOD_KIND_TYPE = {"string": "string", "number": "number", "boolean": "boolean", "array": "array", "enum": "string"}
 
 _JSON_PROP = re.compile(r"\b(\w+)\s*:\s*\{\s*type\s*:\s*['\"](\w+)[\'\"]([^{}]*)\}")
 _JSON_ATTRS = [(f, re.compile(rf"\b{f}\s*:")) for f in ("enum", "pattern", "format", "maxLength")]
+_JSON_DESC = re.compile(r"\bdescription\s*:\s*" + _STR)
 
 
 _ZOD_OPTIONAL = re.compile(r"\.(?:optional|nullable|nullish|default)\(")
 _JSON_REQUIRED = re.compile(r"\brequired\s*:\s*\[([^\]]*)\]")
+
+
+def _zod_chain(block: str, start: int) -> str:
+    """Scan a fluent Zod method chain (e.g. .url().describe('a, b').optional()) in linear time."""
+    i, n = start, len(block)
+    depth = 0
+    quote: str | None = None
+    while i < n:
+        ch = block[i]
+        if quote:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'", "`"):
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and ch in ",;":
+            break
+        elif depth == 0 and ch == "\n":
+            j = i + 1
+            while j < n and block[j] in " \t\r":
+                j += 1
+            if j >= n or block[j] != ".":
+                break
+        i += 1
+    return block[start:i]
 
 
 def _zod_props_and_required(block: str) -> tuple[dict, list[str]]:
@@ -145,8 +265,9 @@ def _zod_props_and_required(block: str) -> tuple[dict, list[str]]:
         return {}, []
     props = {}
     required: list[str] = []
-    for m in _ZOD_PROP.finditer(block):
-        key, kind, _arg, chain = m.groups()
+    for m in _ZOD_PROP_HEAD.finditer(block):
+        key, kind, _arg = m.groups()
+        chain = _zod_chain(block, m.end())
         s: dict[str, Any] = {"type": _ZOD_KIND_TYPE.get(kind, "object")}
         if kind == "enum":
             s["enum"] = ["?"]
@@ -156,6 +277,9 @@ def _zod_props_and_required(block: str) -> tuple[dict, list[str]]:
             s["maxLength"] = 1
         if _ZOD_FMT.search(chain):
             s["format"] = "?"
+        dm = _ZOD_DESCRIBE.search(chain)
+        if dm:
+            s["description"] = _lit(dm)
         props[key] = s
         if not _ZOD_OPTIONAL.search(chain):
             required.append(key)
@@ -174,10 +298,13 @@ def _json_props(block: str) -> dict:
     props = {}
     for pm in _JSON_PROP.finditer(block):
         k, ty, tail = pm.groups()
-        sc = {"type": ty}
+        sc: dict[str, Any] = {"type": ty}
         for f, rx in _JSON_ATTRS:
             if rx.search(tail):
                 sc[f] = "?"
+        dm = _JSON_DESC.search(tail)
+        if dm:
+            sc["description"] = _lit(dm)
         props[k] = sc
     return props
 
