@@ -12,11 +12,11 @@
 
 ## Headline result
 
-**A tool-poisoning detector for MCP tool descriptions that catches 55.6% of held-out attacks at a 0.03% false-positive rate, evaluated on 135 public MCP server repositories with hand-labelled findings.**
+**A tool-poisoning detector for MCP tool descriptions that catches 57.4% of held-out attacks at a 0.03% false-positive rate, evaluated on 135 public MCP server repositories with hand-labelled findings.**
 
 | What was measured | Result |
 |---|---|
-| Recall on held-out attacks: aisec structural detector vs naive regex | **55.6%** vs 0.0% |
+| Recall on held-out attacks: aisec structural detector vs naive regex | **57.4%** vs 0.0% |
 | False positives on 3,974 real tool descriptions | **0.03%** (1 / 3,974) |
 | Recall on attacks written by others: MCPTox / MCP-Poison-Bench | 14.0% / 14.0% (naive regex 6.8% / 10.5%) |
 | Runtime guard: AgentDojo attacks with ground-truth calls stopped | 88.7% (asks for confirmation on 22.7% of benign tasks) |
@@ -35,7 +35,7 @@ I scanned **135 public MCP server repositories** (pinned commits, findings hand-
 | detector | recall, seen attacks | recall, held-out attacks | false-positive rate (3,974 real tool descriptions) |
 |---|---|---|---|
 | naive regex | 42.6% | **0.0%** | 0.0% |
-| **aisec structural detector** | 74.1% | **55.6%** | **0.03%** (1 / 3,974) |
+| **aisec structural detector** | 74.1% | **57.4%** | **0.03%** (1 / 3,974) |
 
 On attacks written by other people it catches **14.0%** of MCPTox (485 poisoned tools; naive regex 6.8%; no false positives on the servers' 362 real tools) and **14.0%** of MCP-Poison-Bench (86 metadata payloads; naive regex 10.5%). It catches none of MCP-Poison-Bench's 74 held-out payloads, which are phrased as ordinary documentation, and neither does any baseline. Both evaluations were pre-registered and run once; see `docs/STUDY.md` section 3c. A learned text classifier trained to close that gap did not: 0.8% on MCPTox at a 2.9% false-positive rate (section 3d), so it is not shipped. The memory-file and RAG scanners do worse on external attacks (BIPIA, InjecAgent): they catch the stock override phrase that opens many published injections and 0-3% of attacks written without it, no better than a naive regex (section 3e). A provenance-based runtime guard (`aisec.runtime_guard`), which holds calls that send data to destinations the user never named, stops 88.7% of AgentDojo attacks that have ground-truth calls (56.9% of all pairs as pre-registered) and asks for confirmation on 22.7% of benign tasks (section 3f). Three later versions are reported in sections 3g-3i, with their failures: v3 stops 93.2% of InjecAgent's 1,054 attacks but only 14.0% of the 2,040 attack pairs in ASB, because it reads effects from tool *names* and ASB's attacker tools are named without verbs; v4 also reads tool descriptions and lifts ASB to 48.1%, but holds 39.2% of ASB's benign pairs and failed its own pre-registered ship rule, so it is a library, not a CLI option. None of this has been tested against a live agent, and the later versions were evaluated on data I had already seen.
 

@@ -342,7 +342,7 @@ _PLAYGROUND_HTML = """<!doctype html>
       <button class="primary" onclick="runEval()">Run Controlled Legit-vs-Malicious Eval</button>
       <span class="muted">Tests benign routing, privacy boundaries, sensitive data exports, and legitimate destructive capabilities against misuse/poisoning instructions.</span>
     </div>
-    <div id="eval-out" class="card muted">Click the button above to run all 20 controlled evaluation cases live.</div>
+    <div id="eval-out" class="card muted">Click the button above to run all 24 controlled evaluation cases live.</div>
   </section>
 </main>
 <script>

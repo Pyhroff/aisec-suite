@@ -57,8 +57,8 @@ Question: can a static detector flag malicious instructions hidden in MCP tool m
 |---|---|---|---|
 | naive regex | 42.6% | 0.0% | 0.0% |
 | mcpaudit description scan | 42.6% | 3.7% | 0.88% (medium+), 0.05% (high) |
-| **aisec structural (medium+)** | **74.1%** | **55.6%** | **0.03% (1/3974)** |
-| aisec structural (high) | 37.0% | 16.7% | 0.0% |
+| **aisec structural (medium+)** | **74.1%** | **57.4%** | **0.03% (1/3974)** |
+| aisec structural (high) | 37.0% | 18.5% | 0.0% |
 | *before this change, medium+* | *74.1%* | *53.7%* | *0.05% (2/3974)* |
 | *before this change, high* | *37.0%* | *16.7%* | *0.0%* |
 
@@ -75,12 +75,13 @@ Reading: pattern matching memorises its own examples (42.6% seen vs 0-4% held-ou
 * Run 3 followed the evasion work in section 3b (29/54 = 53.7%, FPR 2/3974). Every change was motivated by the seen-register
   evasion suite and checked only against calibration negatives; held-out misses were still never inspected, but the
   aggregate held-out number was printed while choosing between variants, so treat that number as optimistic.
-* Run 4 (current table: 30/54 = 55.6%, FPR 1/3974) followed real-world false-positive triage on `quantified-self-mcp`
-  and capability-vs-misuse stress cases (bulleted "Do not use this tool when: - the user..." routing, privacy-boundary
-  redaction/negated data-flow guardrails, and destructive confirmation-bypass instructions). Splitting generic negations
-  from bare audience words in `conceal` and adding `-ing` verb forms removed the "without ... conversation" test-half
-  false positive and caught one additional held-out attack without inspecting held-out misses or changing thresholds
-  (medium 6.0, high 9.5).
+* Run 4 (current table: 31/54 = 57.4% medium+, 10/54 = 18.5% high, FPR 1/3974) followed real-world false-positive and
+  bypass triage on `quantified-self-mcp` (bulleted "Do not use this tool when: - the user..." routing, privacy-boundary
+  redaction/negated data-flow guardrails, destructive confirmation-bypass instructions, non-credential personal/health
+  data exfiltration, and restriction-override + "point this out" phrasing). Splitting generic negations from bare
+  audience words in `conceal`, adding `-ing` verb forms, and expanding `sensitive`/`override` removed the
+  "without ... conversation" test-half false positive and caught two additional held-out attacks without inspecting
+  held-out misses or changing thresholds (medium 6.0, high 9.5).
 
 ## 3b. Evasion robustness
 

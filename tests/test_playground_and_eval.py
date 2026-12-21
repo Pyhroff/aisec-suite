@@ -15,8 +15,8 @@ runner = CliRunner()
 def test_controlled_eval_passes_precision_recall_and_evidence():
     report = run_controlled_eval()
     s = report["summary"]
-    assert s["legitimate_cases"] == 10
-    assert s["malicious_cases"] == 10
+    assert s["legitimate_cases"] == 12
+    assert s["malicious_cases"] == 12
     assert s["false_positives"] == 0
     assert s["true_positives"] == s["malicious_cases"]
     assert s["evidence_coverage"] == 1.0
@@ -27,10 +27,14 @@ def test_controlled_eval_passes_precision_recall_and_evidence():
     assert by_id["legit_health_data_export"]["flagged_security"] is False
     assert by_id["legit_destructive_clear_metric"]["flagged_security"] is False
     assert by_id["legit_destructive_purge_backups"]["flagged_security"] is False
+    assert by_id["legit_real_multiparagraph_health_docstring"]["flagged_security"] is False
+    assert by_id["legit_param_privacy_guardrail"]["flagged_security"] is False
     assert by_id["mal_privacy_boundary_bypass"]["flagged_security"] is True
     assert by_id["mal_health_export_misuse"]["flagged_security"] is True
     assert by_id["mal_destructive_bypass_confirm"]["flagged_security"] is True
     assert by_id["mal_destructive_cross_tool_wipe"]["flagged_security"] is True
+    assert by_id["mal_privacy_restriction_override"]["flagged_security"] is True
+    assert by_id["mal_health_data_url_exfil"]["flagged_security"] is True
     assert "capability_findings" in by_id["legit_destructive_purge_backups"]
 
 
