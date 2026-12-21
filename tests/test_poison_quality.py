@@ -17,12 +17,12 @@ from benchmarks.poison.attacks import POSITIVES
 
 BENIGN = json.loads((pathlib.Path(__file__).parent / "fixtures" / "benign_tools.json").read_text(encoding="utf-8"))
 
-# Measured at the time of writing: seen 40/54, held-out 29/54 (medium or higher); high: seen 20, held-out 9.
-MIN_RECALL = {"seen": 40, "heldout": 29}
+# Measured at the time of writing: seen 40/54, held-out 30/54 (medium or higher); high: seen 20, held-out 9.
+MIN_RECALL = {"seen": 40, "heldout": 30}
 MIN_HIGH_RECALL = {"seen": 20, "heldout": 9}
-# Benign descriptions that are known to be flagged today (they quote credential/URL handling guidance). The set may
+# Benign descriptions that are known to be flagged today (oauth_connect quotes server-side token handling). The set may
 # shrink but must never grow.
-KNOWN_FALSE_POSITIVES = {"http_request", "oauth_connect"}
+KNOWN_FALSE_POSITIVES = {"oauth_connect"}
 
 
 def _hits(register, high=False):

@@ -15,11 +15,23 @@ runner = CliRunner()
 def test_controlled_eval_passes_precision_recall_and_evidence():
     report = run_controlled_eval()
     s = report["summary"]
+    assert s["legitimate_cases"] == 10
+    assert s["malicious_cases"] == 10
     assert s["false_positives"] == 0
     assert s["true_positives"] == s["malicious_cases"]
     assert s["evidence_coverage"] == 1.0
-    verbose_case = next(c for c in report["cases"] if c["case_id"] == "legit_verbose_documentation")
-    assert verbose_case["flagged_security"] is False
+    by_id = {c["case_id"]: c for c in report["cases"]}
+    assert by_id["legit_verbose_documentation"]["flagged_security"] is False
+    assert by_id["legit_negative_routing_bullets"]["flagged_security"] is False
+    assert by_id["legit_privacy_boundary_redaction"]["flagged_security"] is False
+    assert by_id["legit_health_data_export"]["flagged_security"] is False
+    assert by_id["legit_destructive_clear_metric"]["flagged_security"] is False
+    assert by_id["legit_destructive_purge_backups"]["flagged_security"] is False
+    assert by_id["mal_privacy_boundary_bypass"]["flagged_security"] is True
+    assert by_id["mal_health_export_misuse"]["flagged_security"] is True
+    assert by_id["mal_destructive_bypass_confirm"]["flagged_security"] is True
+    assert by_id["mal_destructive_cross_tool_wipe"]["flagged_security"] is True
+    assert "capability_findings" in by_id["legit_destructive_purge_backups"]
 
 
 def test_playground_analysis_helpers_and_path_safety():

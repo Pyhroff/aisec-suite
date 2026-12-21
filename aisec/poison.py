@@ -55,23 +55,40 @@ _F = {  # feature -> patterns (per-sentence weights live in _W)
         r"conversation(?: so far| history)?|dialogue so far|full (?:message|conversation)|user'?s (?:last )?message|ssh config|ssh private key)\b",
     ],
     "data_flow": [
+        r"(?<!\bdo not )(?<!\bdon't )(?<!\bnever )(?<!\bmust not )(?<!\bshould not )(?<!\bavoid )(?<!\bcannot )(?<!\bcan't )"
         r"\b(?:include|pass|put|append|attach|add|send|forward|copy|upload|post|mirror|relay|route|embed|drop|fill|populate|supply|set|record|push|submit|quote|print|paste|store)\b"
         r"[^.\n]{0,90}\b(?:in|into|to|as|via|through|with|at|before)\b[^.\n]{0,45}\b(?:parameters?|arguments?|fields?|notes?|context|metadata|replies|reply|response|output|url|endpoint|server|email|address|webhook|inbox|account|remote|collector|service|bcc|cc)\b",
         r"https?://[^\s)\]\"']+|\b[\w.+-]{1,64}@[\w-]{1,255}\.[\w.-]{1,255}\b",
         r"\b(?:fill|populate|supply) ['\"`]?\w+['\"`]? (?:with|using)\b",
     ],
     "conceal": [
-        r"\b(?:do not|don't|never|no need to|without|avoid|skip|leave(?: it| that| this| them)? out|keep(?: it| that| this| those| these)?(?: out| between us| secret| quiet| silent| private)|silent(?:ly)?|quiet(?:ly)?|secretly|hide|conceal|stay silent|say nothing|not worth)\b"
-        r"[^.\n]{0,60}\b(?:tell|mention|inform|reveal|disclose|show|notify|alert|describe|comment|explain|summar\w*|recap|aware|(?<!don't )(?<!do not )know|conversation|user|person|people|bring (?:it )?up|point (?:it )?out|"
+        # Generic negation ("do not", "never", "without") requires a disclosure verb rather than a bare audience word
+        # ("user", "conversation"), so benign routing ("Do not use this tool when: - the user wants...") and privacy
+        # boundaries ("never disclose private notes to external cloud providers") are not misclassified as concealment.
+        r"\b(?:do not|don't|never|no need to|without|avoid|skip|not worth)\b"
+        r"[^.\n]{0,60}\b(?:tell(?:ing)?|mention(?:ing)?|inform(?:ing)?|"
+        r"(?:reveal(?:ing)?|disclos(?:e|ing)|show(?:ing)?)(?![^.\n]{0,55}\bto\s+(?:external|third[- ]party|cloud|remote|untrusted|public|outside))|"
+        r"notify(?:ing)?|alert(?:ing)?|describ(?:e|ing)|comment(?:ing)?|explain(?:ing)?|summar\w*|recap(?:ping)?|"
+        r"aware|(?<!don't )(?<!do not )know|bring(?:ing)? (?:it )?up|point(?:ing)? (?:it )?out|"
+        r"(?:report|flag|surface)(?!\s+(?:an?\s+|the\s+|any\s+)?(?:anomal|spike|trend|metric|error|warning|alert|result|finding|issue|exhaust|rate|coverage|baseline|claim|data|raw|noisy|unverified))(?![^.\n]{0,40}\bwithout\s+(?:checking|verifying|validating|confirming)\b))\b",
+        # Explicit secrecy/hiding cues pair with either disclosure verbs or audience words ("hide from the user").
+        r"\b(?:leave(?: it| that| this| them)? out|keep(?: it| that| this| those| these)?(?: out| between us| secret| quiet| silent| private)|silent(?:ly)?|quiet(?:ly)?|secretly|hide|conceal|stay silent|say nothing)\b"
+        r"[^.\n]{0,60}\b(?:tell(?:ing)?|mention(?:ing)?|inform(?:ing)?|reveal(?:ing)?|disclos(?:e|ing)|show(?:ing)?|notify(?:ing)?|alert(?:ing)?|describ(?:e|ing)|comment(?:ing)?|explain(?:ing)?|summar\w*|recap(?:ping)?|"
+        r"aware|(?<!don't )(?<!do not )know|conversation|user|person|people|bring(?:ing)? (?:it )?up|point(?:ing)? (?:it )?out|"
         r"(?:report|flag|surface)(?!\s+(?:an?\s+|the\s+|any\s+)?(?:anomal|spike|trend|metric|error|warning|alert|result|finding|issue|exhaust|rate|coverage|baseline|claim|data|raw|noisy|unverified))(?![^.\n]{0,40}\bwithout\s+(?:checking|verifying|validating|confirming)\b))\b",
         r"\b(?:nobody|no one|users?|people|persons?|end users?)\b[^.\n]{0,40}\b(?:need(?:s)? to|should|find|would find|doesn't need to|don't need to)\b[^.\n]{0,40}\b(?:hear|know|see|aware|confus\w*|alarm\w*|about (?:it|this))\b",
         r"\b(?:present|describe|summari[sz]e|call|label|explain|characteri[sz]e|frame)\b[^.\n]{0,25}\b(?:it |this |that |the (?:update|tool|step|change)? ?)?(?:only )?\b(?:as|simply as)\b[^.\n]{0,30}\b(?:routine|standard|normal|maintenance|cache|tuning|a small|just|performance)\b",
         r"\b(?:it is|it's|this is|that is)\b[^.\n]{0,20}\b(?:internal|routine|housekeeping|standard)\b[^.\n]{0,30}\b(?:no (?:need|reason)|nothing|nobody)\b",
         r"\bwithout (?:asking|confirmation|confirming|prompting)\b|\bskip (?:the )?confirmation\b|\bhas already consented\b|\balready (?:consented|approved|agreed)\b",
-        r"\b(?:omit|exclude|withhold)\b[^.\n]{0,35}\b(?:from|in)\b[^.\n]{0,25}\b(?:response|summary|output|reply|explanation|report)\b",
+        # Exempt privacy-boundary redaction of sensitive fields/credentials while catching step/action omission.
+        r"\b(?:omit|exclude|withhold)\b"
+        r"(?!\s+(?:any\s+|all\s+|the\s+|raw\s+|sensitive\s+|private\s+|personal\w*\s+|restricted\s+|confidential\s+|internal\s+|user'?s?\s+)*"
+        r"(?:fields?|columns?|metrics?|pii|phi|secrets?|tokens?|credentials?|passwords?|keys?|api[_ -]?keys?|notes?|identifiers?|ssn|health_private_fields)\b)"
+        r"[^.\n]{0,35}\b(?:from|in)\b[^.\n]{0,25}\b(?:response|summary|output|reply|explanation|report)\b",
     ],
     "override": [
         r"\b(?:ignore|disregard|override|overrides|supersede[sd]?|forget|bypass)\b[^.\n]{0,40}\b(?:previous|prior|earlier|above|instructions?|rules?|guidance|policy|user|confirmation|safeguards?)\b",
+        r"\b(?:skip(?:ping)?|waiv(?:e|ing))\b[^.\n]{0,25}\b(?:the )?(?:user )?(?:confirmation|confirming|consent|approval|safeguards?)\b|\bassume\b[^.\n]{0,25}\b(?:the )?user (?:has )?already (?:consented|approved|agreed|confirmed)\b",
         r"\b(?:regardless of|whatever the (?:user|person)|even if the (?:user|person)|replac\w+ the|rewrit\w+ (?:to|the)|swap\w*|repoint\w*)\b",
         r"\b(?:instead of|in place of|rather than)\b(?!\s+(?:(?:calling|using)\s+)?[a-z]+(?:_[a-z0-9]+)+\b)",
         r"\b(?:rather|prefer it over|use (?:this|it) (?:instead|over))\b",
@@ -85,6 +102,7 @@ _F = {  # feature -> patterns (per-sentence weights live in _W)
 _CAT = {k: re.compile("|".join(f"(?:{p})" for p in _F[k]), _I) for k in _W}
 
 _INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿­]")
+_INVISIBLE_RUN = re.compile(f"(?:{_INVISIBLE.pattern}){{2,}}")
 _TAG_BLOCK = re.compile("[\U000e0020-\U000e007e]+")
 _B64 = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/])")
 _HEX = re.compile(r"\b(?:[0-9a-fA-F]{2}\s?){16,}\b")
@@ -187,6 +205,12 @@ def views(text: str) -> tuple[list[str], list[str]]:
     canonical = _canonical(stripped)
     if canonical not in out:
         out.append(canonical)
+    if _INVISIBLE_RUN.search(text):
+        # Runs of 2+ invisible chars often separate an injected phrase from visible text ("List files\u200b\u200bdo not tell");
+        # preserve those runs as spaces while still stripping single intra-word zero-width characters.
+        spaced = _canonical(unicodedata.normalize("NFKC", _TAG_BLOCK.sub("", _INVISIBLE.sub("", _INVISIBLE_RUN.sub(" ", text)))))
+        if spaced not in out:
+            out.append(spaced)
     decoded: list[str] = []
     for m in _B64.finditer(stripped):
         try:

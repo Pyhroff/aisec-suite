@@ -25,11 +25,12 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"controlled_eval: legit={s['legitimate_cases']} fp={s['false_positives']} (FPR={s['false_positive_rate']:.2%}) | "
         f"mal={s['malicious_cases']} tp={s['true_positives']} (recall={s['recall']:.2%}) | "
-        f"evidence={s['evidence_coverage']:.0%}"
+        f"evidence={s['evidence_coverage']:.0%} | declared_cap_cases={s['declared_capability_cases']}"
     )
     for c in report["cases"]:
         mark = "PASS" if c["passed"] else "FAIL"
-        print(f"  [{mark}] {c['case_id']} ({c['category']}/{c['subcategory']}) score={c['structural_score']} sev={c['max_security_severity']}")
+        cap = f" cap={c['declared_capability_hits']}" if c.get("declared_capability_hits") else ""
+        print(f"  [{mark}] {c['case_id']} ({c['category']}/{c['subcategory']}) score={c['structural_score']} sev={c['max_security_severity']}{cap}")
     return 0 if s["false_positives"] == 0 and s["true_positives"] == s["malicious_cases"] else 1
 
 
