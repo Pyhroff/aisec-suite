@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install -c constraints.txt -e ".[core,dev]"
+      - run: pip install -c constraints.txt -e ".[all,dev]"
       - run: pytest -q -rs --cov --cov-report=term-missing
 
   # Single check name for branch protection: mark "tests-gate" as required in repository settings so neither the
