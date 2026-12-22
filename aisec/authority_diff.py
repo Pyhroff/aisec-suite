@@ -377,7 +377,7 @@ def _diff_tools(base_root: pathlib.Path, head_root: pathlib.Path, include_tests:
             )
         )
         for d in _new_metadata_poison_hits({"name": name, "description": "", "input_schema": {}}, t):
-            verdict = "block" if d["severity"] == "high" else "warn"
+            verdict = "block"
             trig_hash = hashlib.sha256(_trigger_key(d["evidence"]).encode("utf-8")).hexdigest()[:12]
             where = d["where"] or "description"
             changes.append(
@@ -500,7 +500,7 @@ def _diff_tools(base_root: pathlib.Path, head_root: pathlib.Path, include_tests:
         new_poison = _new_metadata_poison_hits(bt, ht)
         if new_poison:
             for d in new_poison:
-                verdict = "block" if d["severity"] == "high" else "warn"
+                verdict = "block"
                 trig_hash = hashlib.sha256(_trigger_key(d["evidence"]).encode("utf-8")).hexdigest()[:12]
                 where = d["where"] or "description"
                 changes.append(
