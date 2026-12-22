@@ -187,7 +187,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v4
-  - uses: Pyhroff/aisec-suite@v0.12.0
+  - uses: Pyhroff/aisec-suite@v0.13.0
     with:
       fail-on: high
 ```
@@ -218,7 +218,7 @@ For maximum reproducibility in production, pin both the `aisec-suite` action ref
 
 ### External maintainer feedback
 
-Running `aisec-suite` against external community MCP servers (including `quantified-self-mcp`) surfaced high-severity structural-poisoning false positives on legitimate cross-tool routing hints and validation preconditions. That feedback drove three concrete changes after `0.12.0` (on `master` and listed under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md)): separating benign cross-tool routing from override cues, populating exact trigger `evidence` spans with calibrated confidence scores, and shipping `aisec diff` to review authority changes (added or removed tools, `required` flag flips, widened parameter scope) instead of noisy full-repo finding lists.
+Running `aisec-suite` against external community MCP servers (including `quantified-self-mcp`) surfaced high-severity structural-poisoning false positives on legitimate cross-tool routing hints and validation preconditions, as well as baseline-masking and PR-diff gaps on newly injected payloads. Two rounds of external evaluation drove concrete changes shipped in `0.13.0` (see [`CHANGELOG.md`](CHANGELOG.md)): separating benign cross-tool routing from override cues, populating exact trigger `evidence` spans with calibrated confidence scores, hashing normalized trigger quotes into finding fingerprints so baselines cannot mask new sentences, and shipping `aisec diff` to block authority changes (added or removed tools, `required` flag flips, widened parameter scope, and newly added `medium+` metadata poisoning instructions).
 
 ## Research-preview demos
 
@@ -226,7 +226,7 @@ Running `aisec-suite` against external community MCP servers (including `quantif
 
 ## Package and release status
 
-Latest release: **0.12.0** (PyPI: 0.2.0, 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0, 0.8.0, 0.9.0, 0.9.1, 0.10.0, 0.11.0, 0.12.0; earlier 2.x labels in the repository history were never published). Pin versions in CI rather than tracking the default branch. Policy as code, baselines, finding lifecycle, reporting formats and the release pipeline are documented in [`docs/REFERENCE.md`](docs/REFERENCE.md).
+Latest release: **0.13.0** (PyPI: 0.2.0, 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0, 0.8.0, 0.9.0, 0.9.1, 0.10.0, 0.11.0, 0.12.0, 0.13.0; earlier 2.x labels in the repository history were never published). Pin versions in CI rather than tracking the default branch. Policy as code, baselines, finding lifecycle, reporting formats and the release pipeline are documented in [`docs/REFERENCE.md`](docs/REFERENCE.md).
 
 ## Architecture
 
