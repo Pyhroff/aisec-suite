@@ -5,5 +5,5 @@
 typer==0.27.3
 pyhroff-mcpaudit==0.11.4
 memsentry==1.4.0
-pyhroff-ragsentry==1.3.0
+pyhroff-ragsentry==1.5.0
 loopcheck==0.9.0

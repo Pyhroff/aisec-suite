@@ -21,6 +21,10 @@
     },
     {
       "scanner": "ragsentry",
+      "file": "aisec/redteam/attacker.py"
+    },
+    {
+      "scanner": "ragsentry",
       "file": "benchmarks/poison/**"
     },
     {
