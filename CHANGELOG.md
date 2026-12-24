@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- **Upgraded `pyhroff-ragsentry` to `1.5.0` (`constraints.txt`, `pyproject.toml`)**: pulls in `ragsentry`'s `plain_request` and `disguised_text` checks (non-English overrides, hidden comments/elements, encoded/split phrases) and the `ragsentry.rag` service + 104-attack red-versus-blue benchmark.
+
 ## 0.13.0
 - **Upgraded published scanners (`constraints.txt`, `pyproject.toml`, `.github/workflows/tests.yml`)**: bumps pinned CI/integration scanners to `pyhroff-mcpaudit==0.11.4` (from `0.8.0`), `memsentry==1.4.0` (from `1.2.0`), and `pyhroff-ragsentry==1.3.0` (from `1.1.0`) — bringing Unicode tag/bidi/variation-selector/invisible-filler/Markdown/base64 adversarial bypass hardening, camelCase cross-tool poisoning fixes, and precision improvements into the umbrella suite — and promotes published `loopcheck>=0.9` out of `private` into `behavior`/`all` extras (`loopcheck==0.9.0` in `constraints.txt`).
 - **Authority-change PR diff gate (`aisec diff`)** (`aisec/authority_diff.py`, `aisec/extract.py`): compares MCP tool schemas (added/removed tools and parameters, `required` flag flips, capability scope widening), agent memory files, and guardrail policies (`aisec-policy.json`, `guard.json`) across directories or `--git-base` refs, surfacing blocking/warning authority changes with stable SHA-256 IDs and keeping non-authority edits in JSON artifacts. Runs structural poisoning checks directly on added/modified tool and parameter metadata and blocks on newly introduced `medium` and `high` `metadata_poisoning` hits (0.03% real-tool FPR on `medium+`) so newly injected instructions fail CI under default `--fail-on block`, and extracts Python `Field(description=...)` / `Annotated` metadata and Zod `.describe(...)`.
