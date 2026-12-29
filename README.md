@@ -49,7 +49,7 @@ Every number on this page except the guard v2-v4 results and the red-team run (s
 
 Across 135 real MCP servers I found **no tool poisoning in the wild**. Unconstrained-scope findings were by-design capabilities, not vulnerabilities, which is why the gate is a review aid rather than a vulnerability scanner.
 
-Full method, confidence intervals and the caveats (including that the held-out set has now been evaluated three times) are in [`docs/STUDY.md`](docs/STUDY.md).
+Full method, confidence intervals and the caveats (including that the detector now has five recorded scores on the held-out set) are in [`docs/STUDY.md`](docs/STUDY.md).
 
 </details>
 
