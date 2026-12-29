@@ -192,7 +192,7 @@ steps:
       fail-on: high
 ```
 
-Or use the bundled `.github/actions/aisec-scan` action pinned to an immutable commit SHA (recommended for stricter supply-chain reproducibility):
+Or pin the same action to an immutable commit SHA (recommended for stricter supply-chain reproducibility):
 
 ```yaml
 permissions:
@@ -203,18 +203,15 @@ steps:
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     with:
       persist-credentials: false
-  - uses: Pyhroff/aisec-suite/.github/actions/aisec-scan@7b355445867cde3724365c6e9a132e4875a78569 # pinned action revision
+  - uses: Pyhroff/aisec-suite@3cc488918a5dc7da70a1f8a155911d7d5a624415 # v0.13.0
     with:
       fail-on: high
-      sarif: aisec.sarif
-      json: aisec.json
       policy-profile: balanced
-  - uses: github/codeql-action/upload-sarif@87ef0dc97def48aa960fbf026a2563ee9dbdb470 # v3
-    with:
-      sarif_file: aisec.sarif
 ```
 
-For maximum reproducibility in production, pin both the `aisec-suite` action reference and its GitHub Action dependencies to immutable commit SHAs. The bundled composite action validates its dependency-extra input before using it in a shell command.
+Both examples upload the SARIF results to GitHub code scanning. Set `upload-sarif: false` to skip that.
+
+For maximum reproducibility in production, pin both the `aisec-suite` action reference and its GitHub Action dependencies to immutable commit SHAs. The scanners still install from PyPI at their newest compatible versions. To pin those too, give exact versions in the `install` input.
 
 ### External maintainer feedback
 
